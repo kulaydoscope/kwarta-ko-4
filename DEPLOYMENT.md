@@ -6,21 +6,37 @@ KwartaKo is a React + Vite Progressive Web App (PWA) backed by **Firebase Authen
 - **Firestore database ID:** `ai-studio-kwartako4-ef9b3363-a53d-4f91-a88b-50e8c0fd4d96` (`asia-south1`)
 - **Client config:** `firebase-applet-config.json` (public client configuration only; never commit private credentials).
 
-## 1. Deploy to Cloudflare Pages (Static Hosting)
+## 1. Deploy to Cloudflare (Workers Static Assets or Pages)
 
-Because live workspace data now reads and writes directly to Cloud Firestore with Firebase security rules, KwartaKo runs as a static SPA on Cloudflare Pages with **no backend database secrets required**:
+Because live workspace data reads and writes directly to Cloud Firestore with Firebase security rules, KwartaKo runs as a static SPA on Cloudflare with **no backend database secrets required**.
+
+Do **not** add a `public/_redirects` file with `/* /index.html 200` (Cloudflare Workers Static Assets rejects that rule with error `100324` as an infinite loop against its default `auto-trailing-slash` HTML handling, and Cloudflare Pages does not need it either).
+
+### Option A: Cloudflare Workers with Static Assets (Wrangler)
+
+1. Connect your repository in **Cloudflare Dashboard → Workers & Pages → Create → Import a repository**.
+2. `wrangler.jsonc` at the project root configures static asset hosting and SPA routing natively:
+   - `"assets": { "directory": "./dist", "not_found_handling": "single-page-application" }`
+   - Make sure `"name"` in `wrangler.jsonc` matches your Worker name in the Cloudflare dashboard (default: `kwartako`).
+3. Build settings:
+   - **Build command:** `npm run build`
+   - **Deploy command:** `npx wrangler deploy`
+   - **Environment variable:** `NODE_VERSION` = `22`
+
+### Option B: Cloudflare Pages
 
 1. Connect your repository in **Cloudflare Dashboard → Workers & Pages → Create → Pages**.
 2. Set the build configuration:
    - **Framework preset:** `None` (or `Vite`)
    - **Build command:** `npm run build`
    - **Build output directory:** `dist`
-3. Add the build environment variable:
-   - `NODE_VERSION` = `22`
-4. `public/_redirects` (`/* /index.html 200`) is already included and automatically copied into `dist/` so direct visits and refreshes on routes such as `/dashboard` or `/settings` load cleanly.
-5. **Authorize your domain for Google Sign-In (required):**
-   - Open **Firebase Console → Authentication → Settings → Authorized domains**.
-   - Add your generated `*.pages.dev` domain (and any custom domain you attach). Without this step, Google Sign-In will show an `auth/unauthorized-domain` error.
+   - **Environment variable:** `NODE_VERSION` = `22`
+3. Cloudflare Pages ignores `wrangler.jsonc` when `pages_build_output_dir` is omitted and automatically routes unmatched paths (such as `/dashboard` or `/settings`) to `/index.html` as long as there is no `404.html` or `_redirects` file in `dist/`.
+
+### Required: Authorize your domain for Google Sign-In
+
+- Open **Firebase Console → Authentication → Settings → Authorized domains**.
+- Add your `*.workers.dev` or `*.pages.dev` URL (and any custom domain you attach). Without this step, Google Sign-In will show an `auth/unauthorized-domain` error.
 
 ## 2. Hosted Server (AI Studio / Cloud Run) & Cloud SQL Migration
 

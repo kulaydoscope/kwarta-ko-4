@@ -1,0 +1,12 @@
+{
+  // Cloudflare Workers Static Assets configuration for KwartaKo (SPA).
+  // Ensure "name" matches your Worker name in the Cloudflare dashboard.
+  // Cloudflare Pages ignores this file because "pages_build_output_dir" is omitted
+  // and automatically provides SPA fallback when no 404.html or _redirects exists.
+  "name": "kwartako",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application"
+  }
+}
