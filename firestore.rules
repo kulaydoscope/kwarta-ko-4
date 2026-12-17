@@ -33,6 +33,10 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidWorkspaceId(id) {
+      return id is string && id.size() == 67 && id.matches('^ws_[a-f0-9]{64}$');
+    }
+
     function isNullableId(id) {
       return id == null || isValidId(id);
     }
@@ -73,6 +77,7 @@ service cloud.firestore {
         || (isValidId(attId) && isValidAttachmentMeta(att) && att.id == attId);
     }
 
+    // --- Existence Helpers: Legacy /users/{userId} ---
     function userExists(userId) {
       return exists(/databases/$(database)/documents/users/$(userId));
     }
@@ -108,7 +113,70 @@ service cloud.firestore {
       return existsAfter(/databases/$(database)/documents/users/$(userId)/upcomingExpenses/$(upcomingId));
     }
 
-    // --- Validation Blueprints (verbatim bounds from firebase-blueprint.json) ---
+    // --- Existence Helpers: Name-Keyed /workspaces/{workspaceId} ---
+    function workspaceExists(workspaceId) {
+      return exists(/databases/$(database)/documents/workspaces/$(workspaceId));
+    }
+
+    function workspaceExistsAfter(workspaceId) {
+      return existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId));
+    }
+
+    function wsAccountExistsAfter(workspaceId, accountId) {
+      return existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/accounts/$(accountId));
+    }
+
+    function wsCategoryExistsAfter(workspaceId, categoryId) {
+      return existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/categories/$(categoryId));
+    }
+
+    function wsLoanExistsAfter(workspaceId, loanId) {
+      return existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/loans/$(loanId));
+    }
+
+    function wsTxExistsAfter(workspaceId, txId) {
+      return existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/transactions/$(txId));
+    }
+
+    function wsLinkedPaidTxMatches(workspaceId, txId, upcomingId) {
+      return wsTxExistsAfter(workspaceId, txId)
+        && getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/transactions/$(txId)).data.upcomingExpenseId == upcomingId
+        && getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/transactions/$(txId)).data.kind == 'expense'
+        && getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/transactions/$(txId)).data.paymentStatus == 'paid';
+    }
+
+    function wsUpcomingExistsAfter(workspaceId, upcomingId) {
+      return existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/upcomingExpenses/$(upcomingId));
+    }
+
+    // --- Shared Validation Blueprints (verbatim bounds from firebase-blueprint.json) ---
+    function isValidWorkspaceProfile(data, workspaceId) {
+      return data.keys().hasAll([
+          'userId', 'workspaceName', 'displayName', 'authProvider',
+          'currencyCode', 'dateFormat', 'theme',
+          'categoriesSeeded', 'syncVersion',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'workspaceName', 'displayName', 'authProvider',
+          'currencyCode', 'dateFormat', 'theme',
+          'categoriesSeeded', 'syncVersion',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidWorkspaceId(data.userId)
+        && data.userId == workspaceId
+        && data.workspaceName is string && data.workspaceName.size() >= 1 && data.workspaceName.size() <= 100
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.authProvider == 'name'
+        && data.currencyCode in ['PHP', 'USD', 'EUR', 'SGD', 'JPY', 'GBP']
+        && data.dateFormat in ['MMM d, yyyy', 'yyyy-MM-dd', 'dd/MM/yyyy', 'MM/dd/yyyy']
+        && data.theme in ['light', 'dark', 'system']
+        && data.categoriesSeeded is bool
+        && isValidVersion(data.syncVersion)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll([
           'userId', 'displayName', 'photoUrl', 'authProvider',
@@ -150,7 +218,7 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidAccount(data, userId) {
+    function isValidAccountShape(data, ownerId) {
       return data.keys().hasAll([
           'userId', 'name', 'accountType', 'institution',
           'openingBalanceCentavos', 'color', 'notes',
@@ -161,8 +229,7 @@ service cloud.firestore {
           'openingBalanceCentavos', 'color', 'notes',
           'isArchived', 'version', 'createdAt', 'updatedAt'
         ])
-        && data.userId == userId
-        && data.userId == request.auth.uid
+        && data.userId == ownerId
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
         && data.accountType in ['bank', 'ewallet', 'cash', 'credit', 'savings', 'other']
         && data.institution is string && data.institution.size() >= 1 && data.institution.size() <= 80
@@ -175,7 +242,11 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidCategory(data, userId) {
+    function isValidAccount(data, userId) {
+      return isValidAccountShape(data, userId) && data.userId == request.auth.uid;
+    }
+
+    function isValidCategoryShape(data, ownerId) {
       return data.keys().hasAll([
           'userId', 'name', 'kind', 'color', 'icon',
           'isDefault', 'isArchived', 'version', 'createdAt', 'updatedAt'
@@ -184,8 +255,7 @@ service cloud.firestore {
           'userId', 'name', 'kind', 'color', 'icon',
           'isDefault', 'isArchived', 'version', 'createdAt', 'updatedAt'
         ])
-        && data.userId == userId
-        && data.userId == request.auth.uid
+        && data.userId == ownerId
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
         && data.kind in ['income', 'expense']
         && isValidHexColor(data.color)
@@ -197,7 +267,11 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidTransaction(data, userId) {
+    function isValidCategory(data, userId) {
+      return isValidCategoryShape(data, userId) && data.userId == request.auth.uid;
+    }
+
+    function isValidTransactionShape(data, ownerId) {
       return data.keys().hasAll([
           'userId', 'kind', 'amountCentavos', 'title',
           'categoryId', 'accountId', 'transactionDate', 'paymentStatus',
@@ -210,8 +284,7 @@ service cloud.firestore {
           'notes', 'attachmentId', 'attachment', 'upcomingExpenseId',
           'version', 'createdAt', 'updatedAt'
         ])
-        && data.userId == userId
-        && data.userId == request.auth.uid
+        && data.userId == ownerId
         && data.kind in ['income', 'expense']
         && isValidCentavos(data.amountCentavos, 1)
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
@@ -228,7 +301,11 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidTransfer(data, userId) {
+    function isValidTransaction(data, userId) {
+      return isValidTransactionShape(data, userId) && data.userId == request.auth.uid;
+    }
+
+    function isValidTransferShape(data, ownerId) {
       return data.keys().hasAll([
           'userId', 'fromAccountId', 'toAccountId', 'amountCentavos',
           'transferDate', 'notes', 'version', 'createdAt', 'updatedAt'
@@ -237,8 +314,7 @@ service cloud.firestore {
           'userId', 'fromAccountId', 'toAccountId', 'amountCentavos',
           'transferDate', 'notes', 'version', 'createdAt', 'updatedAt'
         ])
-        && data.userId == userId
-        && data.userId == request.auth.uid
+        && data.userId == ownerId
         && isValidId(data.fromAccountId)
         && isValidId(data.toAccountId)
         && data.fromAccountId != data.toAccountId
@@ -250,7 +326,11 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidUpcomingExpense(data, userId) {
+    function isValidTransfer(data, userId) {
+      return isValidTransferShape(data, userId) && data.userId == request.auth.uid;
+    }
+
+    function isValidUpcomingExpenseShape(data, ownerId) {
       return data.keys().hasAll([
           'userId', 'description', 'amountCentavos', 'categoryId',
           'accountId', 'dueDate', 'status', 'paidTransactionId',
@@ -261,8 +341,7 @@ service cloud.firestore {
           'accountId', 'dueDate', 'status', 'paidTransactionId',
           'paidAt', 'notes', 'version', 'createdAt', 'updatedAt'
         ])
-        && data.userId == userId
-        && data.userId == request.auth.uid
+        && data.userId == ownerId
         && data.description is string && data.description.size() >= 1 && data.description.size() <= 160
         && isValidCentavos(data.amountCentavos, 1)
         && isNullableId(data.categoryId)
@@ -279,7 +358,11 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidBudget(data, userId) {
+    function isValidUpcomingExpense(data, userId) {
+      return isValidUpcomingExpenseShape(data, userId) && data.userId == request.auth.uid;
+    }
+
+    function isValidBudgetShape(data, ownerId) {
       return data.keys().hasAll([
           'userId', 'categoryId', 'amountCentavos', 'period',
           'notes', 'version', 'createdAt', 'updatedAt'
@@ -288,8 +371,7 @@ service cloud.firestore {
           'userId', 'categoryId', 'amountCentavos', 'period',
           'notes', 'version', 'createdAt', 'updatedAt'
         ])
-        && data.userId == userId
-        && data.userId == request.auth.uid
+        && data.userId == ownerId
         && isValidId(data.categoryId)
         && isValidCentavos(data.amountCentavos, 1)
         && data.period in ['weekly', 'monthly', 'yearly']
@@ -299,7 +381,11 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidLoan(data, userId) {
+    function isValidBudget(data, userId) {
+      return isValidBudgetShape(data, userId) && data.userId == request.auth.uid;
+    }
+
+    function isValidLoanShape(data, ownerId) {
       return data.keys().hasAll([
           'userId', 'direction', 'counterparty', 'principalCentavos',
           'startDate', 'dueDate', 'status', 'notes',
@@ -310,8 +396,7 @@ service cloud.firestore {
           'startDate', 'dueDate', 'status', 'notes',
           'version', 'createdAt', 'updatedAt'
         ])
-        && data.userId == userId
-        && data.userId == request.auth.uid
+        && data.userId == ownerId
         && data.direction in ['borrowed', 'lent']
         && data.counterparty is string && data.counterparty.size() >= 1 && data.counterparty.size() <= 120
         && isValidCentavos(data.principalCentavos, 1)
@@ -324,7 +409,11 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidLoanRepayment(data, userId) {
+    function isValidLoan(data, userId) {
+      return isValidLoanShape(data, userId) && data.userId == request.auth.uid;
+    }
+
+    function isValidLoanRepaymentShape(data, ownerId) {
       return data.keys().hasAll([
           'userId', 'loanId', 'amountCentavos', 'repaymentDate',
           'status', 'accountId', 'notes', 'createdAt', 'updatedAt'
@@ -333,8 +422,7 @@ service cloud.firestore {
           'userId', 'loanId', 'amountCentavos', 'repaymentDate',
           'status', 'accountId', 'notes', 'createdAt', 'updatedAt'
         ])
-        && data.userId == userId
-        && data.userId == request.auth.uid
+        && data.userId == ownerId
         && isValidId(data.loanId)
         && isValidCentavos(data.amountCentavos, 1)
         && isValidDateStr(data.repaymentDate)
@@ -345,7 +433,11 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidDelivery(data, userId) {
+    function isValidLoanRepayment(data, userId) {
+      return isValidLoanRepaymentShape(data, userId) && data.userId == request.auth.uid;
+    }
+
+    function isValidDeliveryShape(data, ownerId) {
       return data.keys().hasAll([
           'userId', 'platform', 'productName', 'orderRef',
           'orderDate', 'expectedArrivalDate', 'actualArrivalDate',
@@ -358,8 +450,7 @@ service cloud.firestore {
           'amountCentavos', 'status', 'notes',
           'attachmentId', 'attachment', 'version', 'createdAt', 'updatedAt'
         ])
-        && data.userId == userId
-        && data.userId == request.auth.uid
+        && data.userId == ownerId
         && data.platform in ['Shopee', 'TikTok Shop']
         && data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 160
         && data.orderRef is string && data.orderRef.size() <= 100
@@ -375,18 +466,401 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidAuditLog(data, userId) {
+    function isValidDelivery(data, userId) {
+      return isValidDeliveryShape(data, userId) && data.userId == request.auth.uid;
+    }
+
+    function isValidAuditLogShape(data, ownerId) {
       return data.keys().hasAll(['userId', 'action', 'entityType', 'entityId', 'createdAt'])
         && data.keys().hasOnly(['userId', 'action', 'entityType', 'entityId', 'createdAt'])
-        && data.userId == userId
-        && data.userId == request.auth.uid
+        && data.userId == ownerId
         && data.action is string && data.action.size() >= 1 && data.action.size() <= 64 && data.action.matches('^[a-z0-9_]+$')
         && data.entityType is string && data.entityType.size() >= 1 && data.entityType.size() <= 64 && data.entityType.matches('^[a-z0-9_]+$')
         && isValidId(data.entityId)
         && data.createdAt is timestamp;
     }
 
-    // --- Collection Rules ---
+    function isValidAuditLog(data, userId) {
+      return isValidAuditLogShape(data, userId) && data.userId == request.auth.uid;
+    }
+
+    // --- Shared Action-Based Update Helpers ---
+    function isValidAccountUpdate() {
+      return incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().version == existing().version + 1
+        && (
+          // Action: Edit account details
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'accountType', 'institution', 'openingBalanceCentavos', 'color', 'notes', 'version', 'updatedAt'])
+          // Action: Archive or restore account
+          || incoming().diff(existing()).affectedKeys().hasOnly(['isArchived', 'version', 'updatedAt'])
+        );
+    }
+
+    function isValidCategoryUpdate() {
+      return incoming().userId == existing().userId
+        && incoming().isDefault == existing().isDefault
+        && incoming().kind == existing().kind
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().version == existing().version + 1
+        && (
+          // Action: Edit category display properties
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'color', 'icon', 'version', 'updatedAt'])
+          // Action: Archive or restore category
+          || incoming().diff(existing()).affectedKeys().hasOnly(['isArchived', 'version', 'updatedAt'])
+        );
+    }
+
+    function isValidTransactionUpdate() {
+      return incoming().userId == existing().userId
+        && incoming().upcomingExpenseId == existing().upcomingExpenseId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().version == existing().version + 1
+        && (
+          // Action: Edit transaction fields
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'kind', 'amountCentavos', 'title', 'categoryId', 'accountId',
+            'transactionDate', 'paymentStatus', 'notes', 'attachmentId',
+            'attachment', 'version', 'updatedAt'
+          ])
+          // Action: Toggle payment status (e.g. mark unpaid expense paid)
+          || (existing().kind == 'expense'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'accountId', 'transactionDate', 'version', 'updatedAt']))
+          // Action: Reassign category during category deletion
+          || incoming().diff(existing()).affectedKeys().hasOnly(['categoryId', 'version', 'updatedAt'])
+        );
+    }
+
+    function isValidTransferUpdate() {
+      return incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().version == existing().version + 1
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'fromAccountId', 'toAccountId', 'amountCentavos',
+          'transferDate', 'notes', 'version', 'updatedAt'
+        ]);
+    }
+
+    function isValidBudgetUpdate() {
+      return incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().version == existing().version + 1
+        && (
+          // Action: Edit budget limit, period, or notes
+          incoming().diff(existing()).affectedKeys().hasOnly(['categoryId', 'amountCentavos', 'period', 'notes', 'version', 'updatedAt'])
+          // Action: Reassign category
+          || incoming().diff(existing()).affectedKeys().hasOnly(['categoryId', 'version', 'updatedAt'])
+        );
+    }
+
+    function isValidLoanUpdate() {
+      return incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().version == existing().version + 1
+        && (
+          // Action: Edit loan details
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'direction', 'counterparty', 'principalCentavos',
+            'startDate', 'dueDate', 'status', 'notes', 'version', 'updatedAt'
+          ])
+          // Action: Transition loan settlement status alongside repayments
+          || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'version', 'updatedAt'])
+        );
+    }
+
+    function isValidLoanRepaymentUpdate() {
+      return incoming().userId == existing().userId
+        && incoming().loanId == existing().loanId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'repaymentDate', 'notes', 'updatedAt']);
+    }
+
+    function isValidDeliveryUpdate() {
+      return incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().version == existing().version + 1
+        && (
+          // Action: Edit full delivery details
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'platform', 'productName', 'orderRef', 'orderDate',
+            'expectedArrivalDate', 'actualArrivalDate', 'amountCentavos',
+            'status', 'notes', 'attachmentId', 'attachment', 'version', 'updatedAt'
+          ])
+          // Action: Update manual delivery status / arrival date
+          || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'actualArrivalDate', 'version', 'updatedAt'])
+        );
+    }
+
+    // =========================================================================
+    // 1. Active Name-Keyed Workspaces (no sign-in; non-enumerable; zero PII)
+    // =========================================================================
+    match /workspaces/{workspaceId} {
+      allow get: if isValidWorkspaceId(workspaceId);
+      allow list: if false;
+      allow create: if isValidWorkspaceId(workspaceId)
+        && isValidWorkspaceProfile(incoming(), workspaceId)
+        && incoming().categoriesSeeded == false
+        && incoming().syncVersion == 1
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidWorkspaceId(workspaceId)
+        && isValidWorkspaceProfile(incoming(), workspaceId)
+        && incoming().userId == existing().userId
+        && incoming().workspaceName == existing().workspaceName
+        && incoming().authProvider == existing().authProvider
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update display preferences
+          (incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'currencyCode', 'dateFormat', 'theme', 'syncVersion', 'updatedAt'])
+            && incoming().syncVersion >= existing().syncVersion)
+          // Action: Mark default categories seeded (one-way)
+          || (existing().categoriesSeeded == false
+            && incoming().categoriesSeeded == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['categoriesSeeded', 'syncVersion', 'updatedAt'])
+            && incoming().syncVersion >= existing().syncVersion)
+          // Action: Bump sync version
+          || (incoming().syncVersion == existing().syncVersion + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['syncVersion', 'updatedAt']))
+        );
+      allow delete: if false;
+
+      match /accounts/{accountId} {
+        allow get: if isValidWorkspaceId(workspaceId) && isValidId(accountId) && workspaceExists(workspaceId);
+        allow list: if isValidWorkspaceId(workspaceId) && existing().userId == workspaceId && request.query.limit <= 200;
+        allow create: if isValidWorkspaceId(workspaceId)
+          && isValidId(accountId)
+          && isValidAccountShape(incoming(), workspaceId)
+          && incoming().version == 1
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && workspaceExistsAfter(workspaceId);
+        allow update: if isValidWorkspaceId(workspaceId)
+          && isValidId(accountId)
+          && isValidAccountShape(incoming(), workspaceId)
+          && isValidAccountUpdate()
+          && workspaceExists(workspaceId);
+        allow delete: if isValidWorkspaceId(workspaceId) && isValidId(accountId) && workspaceExists(workspaceId);
+      }
+
+      match /categories/{categoryId} {
+        allow get: if isValidWorkspaceId(workspaceId) && isValidId(categoryId) && workspaceExists(workspaceId);
+        allow list: if isValidWorkspaceId(workspaceId) && existing().userId == workspaceId && request.query.limit <= 200;
+        allow create: if isValidWorkspaceId(workspaceId)
+          && isValidId(categoryId)
+          && isValidCategoryShape(incoming(), workspaceId)
+          && incoming().version == 1
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && workspaceExistsAfter(workspaceId);
+        allow update: if isValidWorkspaceId(workspaceId)
+          && isValidId(categoryId)
+          && isValidCategoryShape(incoming(), workspaceId)
+          && isValidCategoryUpdate()
+          && workspaceExists(workspaceId);
+        allow delete: if isValidWorkspaceId(workspaceId) && isValidId(categoryId) && workspaceExists(workspaceId);
+      }
+
+      match /transactions/{transactionId} {
+        allow get: if isValidWorkspaceId(workspaceId) && isValidId(transactionId) && workspaceExists(workspaceId);
+        allow list: if isValidWorkspaceId(workspaceId) && existing().userId == workspaceId && request.query.limit <= 2000;
+        allow create: if isValidWorkspaceId(workspaceId)
+          && isValidId(transactionId)
+          && isValidTransactionShape(incoming(), workspaceId)
+          && incoming().version == 1
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && workspaceExistsAfter(workspaceId)
+          && (incoming().accountId == null || wsAccountExistsAfter(workspaceId, incoming().accountId))
+          && (incoming().categoryId == null || wsCategoryExistsAfter(workspaceId, incoming().categoryId))
+          && (incoming().upcomingExpenseId == null || wsUpcomingExistsAfter(workspaceId, incoming().upcomingExpenseId));
+        allow update: if isValidWorkspaceId(workspaceId)
+          && isValidId(transactionId)
+          && isValidTransactionShape(incoming(), workspaceId)
+          && isValidTransactionUpdate()
+          && workspaceExists(workspaceId)
+          && (incoming().accountId == null || wsAccountExistsAfter(workspaceId, incoming().accountId))
+          && (incoming().categoryId == null || wsCategoryExistsAfter(workspaceId, incoming().categoryId));
+        allow delete: if isValidWorkspaceId(workspaceId) && isValidId(transactionId) && workspaceExists(workspaceId);
+      }
+
+      match /transfers/{transferId} {
+        allow get: if isValidWorkspaceId(workspaceId) && isValidId(transferId) && workspaceExists(workspaceId);
+        allow list: if isValidWorkspaceId(workspaceId) && existing().userId == workspaceId && request.query.limit <= 1000;
+        allow create: if isValidWorkspaceId(workspaceId)
+          && isValidId(transferId)
+          && isValidTransferShape(incoming(), workspaceId)
+          && incoming().version == 1
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && workspaceExistsAfter(workspaceId)
+          && wsAccountExistsAfter(workspaceId, incoming().fromAccountId)
+          && wsAccountExistsAfter(workspaceId, incoming().toAccountId);
+        allow update: if isValidWorkspaceId(workspaceId)
+          && isValidId(transferId)
+          && isValidTransferShape(incoming(), workspaceId)
+          && isValidTransferUpdate()
+          && workspaceExists(workspaceId)
+          && wsAccountExistsAfter(workspaceId, incoming().fromAccountId)
+          && wsAccountExistsAfter(workspaceId, incoming().toAccountId);
+        allow delete: if isValidWorkspaceId(workspaceId) && isValidId(transferId) && workspaceExists(workspaceId);
+      }
+
+      match /upcomingExpenses/{upcomingId} {
+        allow get: if isValidWorkspaceId(workspaceId) && isValidId(upcomingId) && workspaceExists(workspaceId);
+        allow list: if isValidWorkspaceId(workspaceId) && existing().userId == workspaceId && request.query.limit <= 500;
+        allow create: if isValidWorkspaceId(workspaceId)
+          && isValidId(upcomingId)
+          && isValidUpcomingExpenseShape(incoming(), workspaceId)
+          && (incoming().status == 'upcoming' || (incoming().paidAt == request.time && wsTxExistsAfter(workspaceId, incoming().paidTransactionId) && wsLinkedPaidTxMatches(workspaceId, incoming().paidTransactionId, upcomingId)))
+          && incoming().version == 1
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && workspaceExistsAfter(workspaceId)
+          && (incoming().accountId == null || wsAccountExistsAfter(workspaceId, incoming().accountId))
+          && (incoming().categoryId == null || wsCategoryExistsAfter(workspaceId, incoming().categoryId));
+        allow update: if isValidWorkspaceId(workspaceId)
+          && isValidId(upcomingId)
+          && isValidUpcomingExpenseShape(incoming(), workspaceId)
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().version == existing().version + 1
+          && (
+            // Action: Edit an unpaid upcoming bill
+            (existing().status == 'upcoming'
+              && incoming().status == 'upcoming'
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'description', 'amountCentavos', 'categoryId', 'accountId',
+                'dueDate', 'notes', 'version', 'updatedAt'
+              ]))
+            // Action: Reassign category during category deletion
+            || incoming().diff(existing()).affectedKeys().hasOnly(['categoryId', 'version', 'updatedAt'])
+            // Action: Atomically mark paid alongside new linked transaction
+            || (existing().status == 'upcoming'
+              && incoming().status == 'paid'
+              && incoming().paidAt == request.time
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'paidTransactionId', 'paidAt', 'accountId',
+                'amountCentavos', 'notes', 'version', 'updatedAt'
+              ])
+              && wsTxExistsAfter(workspaceId, incoming().paidTransactionId)
+              && wsLinkedPaidTxMatches(workspaceId, incoming().paidTransactionId, upcomingId))
+            // Action: Atomically reopen when the linked paid transaction is deleted
+            || (existing().status == 'paid'
+              && incoming().status == 'upcoming'
+              && existing().paidTransactionId is string
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'paidTransactionId', 'paidAt', 'version', 'updatedAt'
+              ])
+              && !wsTxExistsAfter(workspaceId, existing().paidTransactionId))
+          )
+          && workspaceExists(workspaceId)
+          && (incoming().accountId == null || wsAccountExistsAfter(workspaceId, incoming().accountId))
+          && (incoming().categoryId == null || wsCategoryExistsAfter(workspaceId, incoming().categoryId));
+        allow delete: if isValidWorkspaceId(workspaceId) && isValidId(upcomingId) && workspaceExists(workspaceId);
+      }
+
+      match /budgets/{budgetId} {
+        allow get: if isValidWorkspaceId(workspaceId) && isValidId(budgetId) && workspaceExists(workspaceId);
+        allow list: if isValidWorkspaceId(workspaceId) && existing().userId == workspaceId && request.query.limit <= 200;
+        allow create: if isValidWorkspaceId(workspaceId)
+          && isValidId(budgetId)
+          && isValidBudgetShape(incoming(), workspaceId)
+          && incoming().version == 1
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && workspaceExistsAfter(workspaceId)
+          && wsCategoryExistsAfter(workspaceId, incoming().categoryId);
+        allow update: if isValidWorkspaceId(workspaceId)
+          && isValidId(budgetId)
+          && isValidBudgetShape(incoming(), workspaceId)
+          && isValidBudgetUpdate()
+          && workspaceExists(workspaceId)
+          && wsCategoryExistsAfter(workspaceId, incoming().categoryId);
+        allow delete: if isValidWorkspaceId(workspaceId) && isValidId(budgetId) && workspaceExists(workspaceId);
+      }
+
+      match /loans/{loanId} {
+        allow get: if isValidWorkspaceId(workspaceId) && isValidId(loanId) && workspaceExists(workspaceId);
+        allow list: if isValidWorkspaceId(workspaceId) && existing().userId == workspaceId && request.query.limit <= 300;
+        allow create: if isValidWorkspaceId(workspaceId)
+          && isValidId(loanId)
+          && isValidLoanShape(incoming(), workspaceId)
+          && incoming().version == 1
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && workspaceExistsAfter(workspaceId);
+        allow update: if isValidWorkspaceId(workspaceId)
+          && isValidId(loanId)
+          && isValidLoanShape(incoming(), workspaceId)
+          && isValidLoanUpdate()
+          && workspaceExists(workspaceId);
+        allow delete: if isValidWorkspaceId(workspaceId) && isValidId(loanId) && workspaceExists(workspaceId);
+      }
+
+      match /loanRepayments/{repaymentId} {
+        allow get: if isValidWorkspaceId(workspaceId) && isValidId(repaymentId) && workspaceExists(workspaceId);
+        allow list: if isValidWorkspaceId(workspaceId) && existing().userId == workspaceId && request.query.limit <= 1000;
+        allow create: if isValidWorkspaceId(workspaceId)
+          && isValidId(repaymentId)
+          && isValidLoanRepaymentShape(incoming(), workspaceId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && workspaceExistsAfter(workspaceId)
+          && wsLoanExistsAfter(workspaceId, incoming().loanId)
+          && (incoming().accountId == null || wsAccountExistsAfter(workspaceId, incoming().accountId));
+        allow update: if isValidWorkspaceId(workspaceId)
+          && isValidId(repaymentId)
+          && isValidLoanRepaymentShape(incoming(), workspaceId)
+          && isValidLoanRepaymentUpdate()
+          && workspaceExists(workspaceId)
+          && wsLoanExistsAfter(workspaceId, incoming().loanId);
+        allow delete: if isValidWorkspaceId(workspaceId) && isValidId(repaymentId) && workspaceExists(workspaceId);
+      }
+
+      match /deliveries/{deliveryId} {
+        allow get: if isValidWorkspaceId(workspaceId) && isValidId(deliveryId) && workspaceExists(workspaceId);
+        allow list: if isValidWorkspaceId(workspaceId) && existing().userId == workspaceId && request.query.limit <= 500;
+        allow create: if isValidWorkspaceId(workspaceId)
+          && isValidId(deliveryId)
+          && isValidDeliveryShape(incoming(), workspaceId)
+          && incoming().version == 1
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && workspaceExistsAfter(workspaceId);
+        allow update: if isValidWorkspaceId(workspaceId)
+          && isValidId(deliveryId)
+          && isValidDeliveryShape(incoming(), workspaceId)
+          && isValidDeliveryUpdate()
+          && workspaceExists(workspaceId);
+        allow delete: if isValidWorkspaceId(workspaceId) && isValidId(deliveryId) && workspaceExists(workspaceId);
+      }
+
+      match /auditLogs/{logId} {
+        allow get: if isValidWorkspaceId(workspaceId) && isValidId(logId) && workspaceExists(workspaceId);
+        allow list: if isValidWorkspaceId(workspaceId) && existing().userId == workspaceId && request.query.limit <= 100;
+        allow create: if isValidWorkspaceId(workspaceId)
+          && isValidId(logId)
+          && isValidAuditLogShape(incoming(), workspaceId)
+          && incoming().createdAt == request.time
+          && workspaceExistsAfter(workspaceId);
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+
+    // =========================================================================
+    // 2. Preserved Legacy Authenticated User Records (strictly owner-only)
+    // =========================================================================
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
       allow list: if false;
@@ -465,16 +939,7 @@ service cloud.firestore {
           && isValidId(userId)
           && isValidId(accountId)
           && isValidAccount(incoming(), userId)
-          && incoming().userId == existing().userId
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && incoming().version == existing().version + 1
-          && (
-            // Action: Edit account details
-            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'accountType', 'institution', 'openingBalanceCentavos', 'color', 'notes', 'version', 'updatedAt'])
-            // Action: Archive or restore account
-            || incoming().diff(existing()).affectedKeys().hasOnly(['isArchived', 'version', 'updatedAt'])
-          )
+          && isValidAccountUpdate()
           && userExists(userId);
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(accountId) && userExists(userId);
       }
@@ -494,18 +959,7 @@ service cloud.firestore {
           && isValidId(userId)
           && isValidId(categoryId)
           && isValidCategory(incoming(), userId)
-          && incoming().userId == existing().userId
-          && incoming().isDefault == existing().isDefault
-          && incoming().kind == existing().kind
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && incoming().version == existing().version + 1
-          && (
-            // Action: Edit category display properties
-            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'color', 'icon', 'version', 'updatedAt'])
-            // Action: Archive or restore category
-            || incoming().diff(existing()).affectedKeys().hasOnly(['isArchived', 'version', 'updatedAt'])
-          )
+          && isValidCategoryUpdate()
           && userExists(userId);
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(categoryId) && userExists(userId);
       }
@@ -528,24 +982,7 @@ service cloud.firestore {
           && isValidId(userId)
           && isValidId(transactionId)
           && isValidTransaction(incoming(), userId)
-          && incoming().userId == existing().userId
-          && incoming().upcomingExpenseId == existing().upcomingExpenseId
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && incoming().version == existing().version + 1
-          && (
-            // Action: Edit transaction fields
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'kind', 'amountCentavos', 'title', 'categoryId', 'accountId',
-              'transactionDate', 'paymentStatus', 'notes', 'attachmentId',
-              'attachment', 'version', 'updatedAt'
-            ])
-            // Action: Toggle payment status (e.g. mark unpaid expense paid)
-            || (existing().kind == 'expense'
-              && incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'accountId', 'transactionDate', 'version', 'updatedAt']))
-            // Action: Reassign category during category deletion
-            || incoming().diff(existing()).affectedKeys().hasOnly(['categoryId', 'version', 'updatedAt'])
-          )
+          && isValidTransactionUpdate()
           && userExists(userId)
           && (incoming().accountId == null || accountExistsAfter(userId, incoming().accountId))
           && (incoming().categoryId == null || categoryExistsAfter(userId, incoming().categoryId));
@@ -569,14 +1006,7 @@ service cloud.firestore {
           && isValidId(userId)
           && isValidId(transferId)
           && isValidTransfer(incoming(), userId)
-          && incoming().userId == existing().userId
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && incoming().version == existing().version + 1
-          && incoming().diff(existing()).affectedKeys().hasOnly([
-            'fromAccountId', 'toAccountId', 'amountCentavos',
-            'transferDate', 'notes', 'version', 'updatedAt'
-          ])
+          && isValidTransferUpdate()
           && userExists(userId)
           && accountExistsAfter(userId, incoming().fromAccountId)
           && accountExistsAfter(userId, incoming().toAccountId);
@@ -606,16 +1036,13 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().version == existing().version + 1
           && (
-            // Action: Edit an unpaid upcoming bill
             (existing().status == 'upcoming'
               && incoming().status == 'upcoming'
               && incoming().diff(existing()).affectedKeys().hasOnly([
                 'description', 'amountCentavos', 'categoryId', 'accountId',
                 'dueDate', 'notes', 'version', 'updatedAt'
               ]))
-            // Action: Reassign category during category deletion
             || incoming().diff(existing()).affectedKeys().hasOnly(['categoryId', 'version', 'updatedAt'])
-            // Action: Atomically mark paid alongside new linked transaction
             || (existing().status == 'upcoming'
               && incoming().status == 'paid'
               && incoming().paidAt == request.time
@@ -625,7 +1052,6 @@ service cloud.firestore {
               ])
               && txExistsAfter(userId, incoming().paidTransactionId)
               && linkedPaidTxMatches(userId, incoming().paidTransactionId, upcomingId))
-            // Action: Atomically reopen when the linked paid transaction is deleted
             || (existing().status == 'paid'
               && incoming().status == 'upcoming'
               && existing().paidTransactionId is string
@@ -656,16 +1082,7 @@ service cloud.firestore {
           && isValidId(userId)
           && isValidId(budgetId)
           && isValidBudget(incoming(), userId)
-          && incoming().userId == existing().userId
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && incoming().version == existing().version + 1
-          && (
-            // Action: Edit budget limit, period, or notes
-            incoming().diff(existing()).affectedKeys().hasOnly(['categoryId', 'amountCentavos', 'period', 'notes', 'version', 'updatedAt'])
-            // Action: Reassign category
-            || incoming().diff(existing()).affectedKeys().hasOnly(['categoryId', 'version', 'updatedAt'])
-          )
+          && isValidBudgetUpdate()
           && userExists(userId)
           && categoryExistsAfter(userId, incoming().categoryId);
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(budgetId) && userExists(userId);
@@ -686,19 +1103,7 @@ service cloud.firestore {
           && isValidId(userId)
           && isValidId(loanId)
           && isValidLoan(incoming(), userId)
-          && incoming().userId == existing().userId
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && incoming().version == existing().version + 1
-          && (
-            // Action: Edit loan details
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'direction', 'counterparty', 'principalCentavos',
-              'startDate', 'dueDate', 'status', 'notes', 'version', 'updatedAt'
-            ])
-            // Action: Transition loan settlement status alongside repayments
-            || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'version', 'updatedAt'])
-          )
+          && isValidLoanUpdate()
           && userExists(userId);
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(loanId) && userExists(userId);
       }
@@ -719,11 +1124,7 @@ service cloud.firestore {
           && isValidId(userId)
           && isValidId(repaymentId)
           && isValidLoanRepayment(incoming(), userId)
-          && incoming().userId == existing().userId
-          && incoming().loanId == existing().loanId
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'repaymentDate', 'notes', 'updatedAt'])
+          && isValidLoanRepaymentUpdate()
           && userExists(userId)
           && loanExistsAfter(userId, incoming().loanId);
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(repaymentId) && userExists(userId);
@@ -744,20 +1145,7 @@ service cloud.firestore {
           && isValidId(userId)
           && isValidId(deliveryId)
           && isValidDelivery(incoming(), userId)
-          && incoming().userId == existing().userId
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && incoming().version == existing().version + 1
-          && (
-            // Action: Edit full delivery details
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'platform', 'productName', 'orderRef', 'orderDate',
-              'expectedArrivalDate', 'actualArrivalDate', 'amountCentavos',
-              'status', 'notes', 'attachmentId', 'attachment', 'version', 'updatedAt'
-            ])
-            // Action: Update manual delivery status / arrival date
-            || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'actualArrivalDate', 'version', 'updatedAt'])
-          )
+          && isValidDeliveryUpdate()
           && userExists(userId);
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(deliveryId) && userExists(userId);
       }

@@ -1,5 +1,73 @@
 {
   "entities": {
+    "WorkspaceProfile": {
+      "title": "WorkspaceProfile",
+      "description": "Non-PII workspace profile keyed by a deterministic SHA-256 workspace ID derived from the user-entered sync name (no email, phone, or password stored).",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 67,
+          "maxLength": 67,
+          "pattern": "^ws_[a-f0-9]{64}$"
+        },
+        "workspaceName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Immutable trimmed sync name entered when the workspace was created."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "authProvider": {
+          "type": "string",
+          "enum": ["name"]
+        },
+        "currencyCode": {
+          "type": "string",
+          "enum": ["PHP", "USD", "EUR", "SGD", "JPY", "GBP"]
+        },
+        "dateFormat": {
+          "type": "string",
+          "enum": ["MMM d, yyyy", "yyyy-MM-dd", "dd/MM/yyyy", "MM/dd/yyyy"]
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["light", "dark", "system"]
+        },
+        "categoriesSeeded": {
+          "type": "boolean"
+        },
+        "syncVersion": {
+          "type": "integer",
+          "description": "Monotonically increasing integer starting at 1."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "workspaceName",
+        "displayName",
+        "authProvider",
+        "currencyCode",
+        "dateFormat",
+        "theme",
+        "categoriesSeeded",
+        "syncVersion",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "UserProfile": {
       "title": "UserProfile",
       "description": "Non-PII workspace profile and display preferences owned by a single Firebase user. Email is isolated in the private subcollection.",
@@ -806,6 +874,50 @@
     }
   },
   "firestore": {
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/WorkspaceProfile" },
+      "description": "Name-keyed non-PII workspace profile and preferences (non-enumerable; list denied)."
+    },
+    "/workspaces/{workspaceId}/accounts/{accountId}": {
+      "schema": { "$ref": "#/entities/Account" },
+      "description": "Workspace financial accounts."
+    },
+    "/workspaces/{workspaceId}/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Workspace income and expense categories."
+    },
+    "/workspaces/{workspaceId}/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "Workspace income and expense transactions."
+    },
+    "/workspaces/{workspaceId}/transfers/{transferId}": {
+      "schema": { "$ref": "#/entities/Transfer" },
+      "description": "Workspace account-to-account transfers."
+    },
+    "/workspaces/{workspaceId}/upcomingExpenses/{upcomingId}": {
+      "schema": { "$ref": "#/entities/UpcomingExpense" },
+      "description": "Workspace scheduled upcoming bills."
+    },
+    "/workspaces/{workspaceId}/budgets/{budgetId}": {
+      "schema": { "$ref": "#/entities/Budget" },
+      "description": "Workspace category spending budgets."
+    },
+    "/workspaces/{workspaceId}/loans/{loanId}": {
+      "schema": { "$ref": "#/entities/Loan" },
+      "description": "Workspace borrowed and lent loans."
+    },
+    "/workspaces/{workspaceId}/loanRepayments/{repaymentId}": {
+      "schema": { "$ref": "#/entities/LoanRepayment" },
+      "description": "Repayment entries linked to workspace loans."
+    },
+    "/workspaces/{workspaceId}/deliveries/{deliveryId}": {
+      "schema": { "$ref": "#/entities/Delivery" },
+      "description": "Workspace manual Shopee and TikTok Shop deliveries."
+    },
+    "/workspaces/{workspaceId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only workspace activity log entries."
+    },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "Owner-only non-PII user profile and preferences."

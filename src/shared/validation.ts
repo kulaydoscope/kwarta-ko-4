@@ -2,6 +2,8 @@
 
 export const LIMITS = {
   id: 128,
+  workspaceId: 67,
+  workspaceName: 100,
   displayName: 100,
   photoUrl: 512,
   email: 254,
@@ -27,6 +29,7 @@ export const LIMITS = {
 
 export const PATTERNS = {
   id: /^[a-zA-Z0-9_\-]+$/,
+  workspaceId: /^ws_[a-f0-9]{64}$/,
   httpsUrl: /^https:\/\/.*$/,
   email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
   hexColor: /^#[0-9A-Fa-f]{6}$/,

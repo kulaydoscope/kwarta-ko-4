@@ -1,4 +1,3 @@
-import type { User as FirebaseUser } from 'firebase/auth';
 import {
   collection,
   doc,
@@ -9,6 +8,7 @@ import {
   query,
   runTransaction,
   serverTimestamp,
+  setDoc,
   Timestamp,
   updateDoc,
   where,
@@ -17,11 +17,11 @@ import {
 } from 'firebase/firestore';
 import {
   ApiError,
-  apiRequest,
   createIdempotencyKey,
   getCachedAttachmentMeta,
 } from './api.ts';
 import { db, handleFirestoreError, OperationType } from './firebase.ts';
+import { validateWorkspaceName } from '../shared/workspace.ts';
 import { computeAccountBalances } from '../shared/finance.ts';
 import {
   ALLOWED_ATTACHMENT_MIMES,
@@ -64,7 +64,6 @@ import {
   sanitizeNullableDate,
   sanitizeNullableId,
   sanitizeOptionalText,
-  sanitizePhotoUrl,
   sanitizeRequiredText,
   toDeterministicId,
 } from '../shared/validation.ts';
@@ -195,16 +194,20 @@ function chunk<T>(items: T[], size: number): T[][] {
   return out;
 }
 
+export function workspaceDocRef(workspaceId: string) {
+  return doc(db, 'workspaces', workspaceId);
+}
+
 function userDocRef(uid: string) {
-  return doc(db, 'users', uid);
+  return workspaceDocRef(uid);
 }
 
 function subCol(uid: string, name: string) {
-  return collection(db, 'users', uid, name);
+  return collection(db, 'workspaces', uid, name);
 }
 
 function subDoc(uid: string, name: string, id: string) {
-  return doc(db, 'users', uid, name, id);
+  return doc(db, 'workspaces', uid, name, id);
 }
 
 function auditPayload(uid: string, action: string, entityType: string, entityId: string) {
@@ -232,13 +235,22 @@ function getSavedLocalTheme(): ThemePreference {
 
 // --- Document Mappers ---
 
-export function mapUserProfile(uid: string, data: DocumentData, email: string): UserProfile {
+export function mapUserProfile(uid: string, data: DocumentData, fallbackWorkspaceName = ''): UserProfile {
+  const displayName =
+    typeof data.displayName === 'string' && data.displayName.trim()
+      ? data.displayName.trim()
+      : fallbackWorkspaceName || 'KwartaKo User';
+  const workspaceName =
+    typeof data.workspaceName === 'string' && data.workspaceName.trim()
+      ? data.workspaceName.trim()
+      : fallbackWorkspaceName || displayName;
   return {
     id: uid,
-    email,
-    displayName: typeof data.displayName === 'string' ? data.displayName : 'KwartaKo User',
-    photoUrl: typeof data.photoUrl === 'string' ? data.photoUrl : null,
-    authProvider: 'google',
+    email: '',
+    workspaceName,
+    displayName,
+    photoUrl: null,
+    authProvider: 'name',
     currencyCode: (VALID_CURRENCIES.has(data.currencyCode) ? data.currencyCode : 'PHP') as CurrencyCode,
     dateFormat: (VALID_DATE_FORMATS.has(data.dateFormat) ? data.dateFormat : 'MMM d, yyyy') as DateFormatPattern,
     theme: (VALID_THEMES.has(data.theme) ? data.theme : 'system') as ThemePreference,
@@ -445,7 +457,7 @@ export function scopedCollectionQuery(uid: string, name: keyof typeof QUERY_LIMI
   return query(subCol(uid, name), where('userId', '==', uid), limit(QUERY_LIMITS[name]));
 }
 
-export async function fetchAllWorkspaceData(uid: string, email: string): Promise<BootstrapData> {
+export async function fetchAllWorkspaceData(uid: string, workspaceName = ''): Promise<BootstrapData> {
   const [
     userSnap,
     accSnap,
@@ -458,22 +470,22 @@ export async function fetchAllWorkspaceData(uid: string, email: string): Promise
     repSnap,
     delSnap,
   ] = await Promise.all([
-    wrapFs(() => getDoc(userDocRef(uid)), OperationType.GET, `users/${uid}`),
-    wrapFs(() => getDocs(scopedCollectionQuery(uid, 'accounts')), OperationType.LIST, `users/${uid}/accounts`),
-    wrapFs(() => getDocs(scopedCollectionQuery(uid, 'categories')), OperationType.LIST, `users/${uid}/categories`),
-    wrapFs(() => getDocs(scopedCollectionQuery(uid, 'transactions')), OperationType.LIST, `users/${uid}/transactions`),
-    wrapFs(() => getDocs(scopedCollectionQuery(uid, 'transfers')), OperationType.LIST, `users/${uid}/transfers`),
-    wrapFs(() => getDocs(scopedCollectionQuery(uid, 'upcomingExpenses')), OperationType.LIST, `users/${uid}/upcomingExpenses`),
-    wrapFs(() => getDocs(scopedCollectionQuery(uid, 'budgets')), OperationType.LIST, `users/${uid}/budgets`),
-    wrapFs(() => getDocs(scopedCollectionQuery(uid, 'loans')), OperationType.LIST, `users/${uid}/loans`),
-    wrapFs(() => getDocs(scopedCollectionQuery(uid, 'loanRepayments')), OperationType.LIST, `users/${uid}/loanRepayments`),
-    wrapFs(() => getDocs(scopedCollectionQuery(uid, 'deliveries')), OperationType.LIST, `users/${uid}/deliveries`),
+    wrapFs(() => getDoc(userDocRef(uid)), OperationType.GET, `workspaces/${uid}`),
+    wrapFs(() => getDocs(scopedCollectionQuery(uid, 'accounts')), OperationType.LIST, `workspaces/${uid}/accounts`),
+    wrapFs(() => getDocs(scopedCollectionQuery(uid, 'categories')), OperationType.LIST, `workspaces/${uid}/categories`),
+    wrapFs(() => getDocs(scopedCollectionQuery(uid, 'transactions')), OperationType.LIST, `workspaces/${uid}/transactions`),
+    wrapFs(() => getDocs(scopedCollectionQuery(uid, 'transfers')), OperationType.LIST, `workspaces/${uid}/transfers`),
+    wrapFs(() => getDocs(scopedCollectionQuery(uid, 'upcomingExpenses')), OperationType.LIST, `workspaces/${uid}/upcomingExpenses`),
+    wrapFs(() => getDocs(scopedCollectionQuery(uid, 'budgets')), OperationType.LIST, `workspaces/${uid}/budgets`),
+    wrapFs(() => getDocs(scopedCollectionQuery(uid, 'loans')), OperationType.LIST, `workspaces/${uid}/loans`),
+    wrapFs(() => getDocs(scopedCollectionQuery(uid, 'loanRepayments')), OperationType.LIST, `workspaces/${uid}/loanRepayments`),
+    wrapFs(() => getDocs(scopedCollectionQuery(uid, 'deliveries')), OperationType.LIST, `workspaces/${uid}/deliveries`),
   ]);
 
   if (!userSnap.exists()) {
     throw new ApiError(404, 'Workspace profile not found.', 'NOT_FOUND');
   }
-  const profile = mapUserProfile(uid, userSnap.data(), email);
+  const profile = mapUserProfile(uid, userSnap.data(), workspaceName);
   return {
     user: profile,
     accounts: sortAccounts(accSnap.docs.map((d) => mapAccount(d.id, d.data()))),
@@ -490,13 +502,13 @@ export async function fetchAllWorkspaceData(uid: string, email: string): Promise
   };
 }
 
-// --- Onboarding, Default Categories & One-Time Safe Cloud SQL Migration ---
+// --- Name-Keyed Workspace Initialization & Default Categories ---
 
 async function seedDefaultCategoriesIfNeeded(uid: string): Promise<void> {
   const existingSnap = await wrapFs(
     () => getDocs(scopedCollectionQuery(uid, 'categories')),
     OperationType.LIST,
-    `users/${uid}/categories`,
+    `workspaces/${uid}/categories`,
   );
   const existingIds = new Set(existingSnap.docs.map((d) => d.id));
   const missing = DEFAULT_CATEGORIES.map((c) => ({
@@ -504,528 +516,95 @@ async function seedDefaultCategoriesIfNeeded(uid: string): Promise<void> {
     id: toDeterministicId(`cat-${c.kind}`, c.name),
   })).filter((c) => !existingIds.has(c.id));
 
-  // Chunk into batches <= 9 docs to stay well inside Firestore per-batch rule lookup limits.
-  for (const part of chunk(missing, 9)) {
-    const batch = writeBatch(db);
-    for (const c of part) {
-      batch.set(subDoc(uid, 'categories', c.id), {
-        userId: uid,
-        name: sanitizeRequiredText(c.name, LIMITS.categoryName, 'Category name'),
-        kind: c.kind,
-        color: sanitizeHexColor(c.color),
-        icon: sanitizeIcon(c.icon),
-        isDefault: true,
-        isArchived: false,
-        version: 1,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-    await wrapFs(() => batch.commit(), OperationType.CREATE, `users/${uid}/categories`);
-  }
-
-  await wrapFs(
-    () =>
-      updateDoc(userDocRef(uid), {
-        categoriesSeeded: true,
-        syncVersion: increment(1),
-        updatedAt: serverTimestamp(),
-      }),
-    OperationType.UPDATE,
-    `users/${uid}`,
-  );
-}
-
-async function tryMigrateFromCloudSql(uid: string): Promise<void> {
-  // Probe legacy Express + Cloud SQL bootstrap once. On static hosts (e.g. Cloudflare Pages),
-  // this returns non-JSON / 404 / network error — leave migratedFromCloudSql=false so signing
-  // in later from the hosted Express server still migrates existing records safely.
-  let legacy: BootstrapData;
   try {
-    legacy = await apiRequest<BootstrapData>('/api/bootstrap', { method: 'GET', retries: 1 });
-  } catch {
-    return;
-  }
-
-  if (!legacy || typeof legacy !== 'object' || !Array.isArray(legacy.accounts)) {
-    return;
-  }
-
-  // Fetch existing Firestore IDs so we never overwrite or duplicate records.
-  const [catSnap, accSnap, txSnap, trSnap, upSnap, budSnap, loanSnap, repSnap, delSnap] = await Promise.all([
-    wrapFs(() => getDocs(scopedCollectionQuery(uid, 'categories')), OperationType.LIST, `users/${uid}/categories`),
-    wrapFs(() => getDocs(scopedCollectionQuery(uid, 'accounts')), OperationType.LIST, `users/${uid}/accounts`),
-    wrapFs(() => getDocs(scopedCollectionQuery(uid, 'transactions')), OperationType.LIST, `users/${uid}/transactions`),
-    wrapFs(() => getDocs(scopedCollectionQuery(uid, 'transfers')), OperationType.LIST, `users/${uid}/transfers`),
-    wrapFs(() => getDocs(scopedCollectionQuery(uid, 'upcomingExpenses')), OperationType.LIST, `users/${uid}/upcomingExpenses`),
-    wrapFs(() => getDocs(scopedCollectionQuery(uid, 'budgets')), OperationType.LIST, `users/${uid}/budgets`),
-    wrapFs(() => getDocs(scopedCollectionQuery(uid, 'loans')), OperationType.LIST, `users/${uid}/loans`),
-    wrapFs(() => getDocs(scopedCollectionQuery(uid, 'loanRepayments')), OperationType.LIST, `users/${uid}/loanRepayments`),
-    wrapFs(() => getDocs(scopedCollectionQuery(uid, 'deliveries')), OperationType.LIST, `users/${uid}/deliveries`),
-  ]);
-
-  const catIds = new Set(catSnap.docs.map((d) => d.id));
-  const catByKey = new Map<string, string>();
-  for (const d of catSnap.docs) {
-    const data = d.data();
-    catByKey.set(`${data.kind}:${String(data.name ?? '').trim().toLowerCase()}`, d.id);
-  }
-  const catIdMap = new Map<string, string>();
-
-  // 1. Categories (map matching name+kind to existing deterministic category; create custom/extra ones)
-  const newCats: Array<{ id: string; raw: Category }> = [];
-  for (const c of legacy.categories ?? []) {
-    const key = `${c.kind}:${c.name.trim().toLowerCase()}`;
-    const existingMatch = catByKey.get(key);
-    if (existingMatch) {
-      catIdMap.set(c.id, existingMatch);
-      continue;
-    }
-    const targetId = PATTERNS.id.test(c.id) ? c.id.slice(0, LIMITS.id) : toDeterministicId(`cat-${c.kind}`, c.name);
-    catIdMap.set(c.id, targetId);
-    if (!catIds.has(targetId)) {
-      catIds.add(targetId);
-      newCats.push({ id: targetId, raw: c });
-    }
-  }
-  for (const part of chunk(newCats, 6)) {
-    const batch = writeBatch(db);
-    for (const { id, raw } of part) {
-      batch.set(subDoc(uid, 'categories', id), {
-        userId: uid,
-        name: sanitizeOptionalText(raw.name, LIMITS.categoryName) || 'Category',
-        kind: raw.kind === 'income' ? 'income' : 'expense',
-        color: sanitizeHexColor(raw.color),
-        icon: sanitizeIcon(raw.icon),
-        isDefault: Boolean(raw.isDefault),
-        isArchived: Boolean(raw.isArchived),
-        version: 1,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-    await wrapFs(() => batch.commit(), OperationType.CREATE, `users/${uid}/categories`);
-  }
-
-  // 2. Accounts
-  const accIds = new Set(accSnap.docs.map((d) => d.id));
-  const accIdMap = new Map<string, string>();
-  const newAccounts: Array<{ id: string; raw: Account }> = [];
-  for (const a of legacy.accounts ?? []) {
-    const targetId = resolveDocId(a.id);
-    accIdMap.set(a.id, targetId);
-    if (!accIds.has(targetId)) {
-      accIds.add(targetId);
-      newAccounts.push({ id: targetId, raw: a });
-    }
-  }
-  for (const part of chunk(newAccounts, 6)) {
-    const batch = writeBatch(db);
-    for (const { id, raw } of part) {
-      batch.set(subDoc(uid, 'accounts', id), {
-        userId: uid,
-        name: sanitizeOptionalText(raw.name, LIMITS.accountName) || 'Account',
-        accountType: VALID_ACCOUNT_TYPES.has(raw.accountType) ? raw.accountType : 'other',
-        institution: sanitizeOptionalText(raw.institution, LIMITS.institution) || 'Custom',
-        openingBalanceCentavos: Math.max(-LIMITS.maxCentavos, Math.min(LIMITS.maxCentavos, Math.round(raw.openingBalanceCentavos || 0))),
-        color: sanitizeHexColor(raw.color),
-        notes: sanitizeOptionalText(raw.notes, LIMITS.notesShort),
-        isArchived: Boolean(raw.isArchived),
-        version: 1,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-    await wrapFs(() => batch.commit(), OperationType.CREATE, `users/${uid}/accounts`);
-  }
-
-  // 3. Paired paid upcoming expenses + their linked transactions (atomic batches <= 3 pairs)
-  const txIds = new Set(txSnap.docs.map((d) => d.id));
-  const upIds = new Set(upSnap.docs.map((d) => d.id));
-  const legacyTxById = new Map((legacy.transactions ?? []).map((t) => [t.id, t]));
-  const migratedTxLegacyIds = new Set<string>();
-  const paidPairs: Array<{ up: UpcomingExpense; upId: string; tx: Transaction; txId: string }> = [];
-  const standaloneUpcoming: Array<{ up: UpcomingExpense; upId: string }> = [];
-
-  for (const u of legacy.upcomingExpenses ?? []) {
-    const upId = resolveDocId(u.id);
-    if (upIds.has(upId)) continue;
-    if (u.status === 'paid' && u.paidTransactionId && legacyTxById.has(u.paidTransactionId)) {
-      const linkedTx = legacyTxById.get(u.paidTransactionId)!;
-      const txId = resolveDocId(linkedTx.id);
-      if (!txIds.has(txId) && linkedTx.kind === 'expense' && linkedTx.paymentStatus === 'paid') {
-        paidPairs.push({ up: u, upId, tx: linkedTx, txId });
-        migratedTxLegacyIds.add(linkedTx.id);
-        continue;
+    // Chunk into batches <= 9 docs to stay well inside Firestore per-batch rule lookup limits.
+    for (const part of chunk(missing, 9)) {
+      const batch = writeBatch(db);
+      for (const c of part) {
+        batch.set(subDoc(uid, 'categories', c.id), {
+          userId: uid,
+          name: sanitizeRequiredText(c.name, LIMITS.categoryName, 'Category name'),
+          kind: c.kind,
+          color: sanitizeHexColor(c.color),
+          icon: sanitizeIcon(c.icon),
+          isDefault: true,
+          isArchived: false,
+          version: 1,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
       }
+      await batch.commit();
     }
-    standaloneUpcoming.push({ up: u, upId });
-  }
 
-  const mapCatRef = (cid: string | null) => {
-    if (!cid) return null;
-    const mapped = catIdMap.get(cid);
-    return mapped && catIds.has(mapped) ? mapped : null;
-  };
-  const mapAccRef = (aid: string | null) => {
-    if (!aid) return null;
-    const mapped = accIdMap.get(aid);
-    return mapped && accIds.has(mapped) ? mapped : null;
-  };
-
-  for (const part of chunk(paidPairs, 2)) {
-    const batch = writeBatch(db);
-    for (const { up, upId, tx, txId } of part) {
-      const att = normalizeAttachment(tx.attachmentId, tx.attachment);
-      batch.set(subDoc(uid, 'transactions', txId), {
-        userId: uid,
-        kind: 'expense',
-        amountCentavos: Math.max(1, Math.min(LIMITS.maxCentavos, Math.round(tx.amountCentavos || 1))),
-        title: sanitizeOptionalText(tx.title, LIMITS.transactionTitle) || 'Expense',
-        categoryId: mapCatRef(tx.categoryId),
-        accountId: mapAccRef(tx.accountId),
-        transactionDate: PATTERNS.date.test(tx.transactionDate) ? tx.transactionDate : new Date().toISOString().slice(0, 10),
-        paymentStatus: 'paid',
-        notes: sanitizeOptionalText(tx.notes, LIMITS.notesLong),
-        attachmentId: att.attachmentId,
-        attachment: att.attachment,
-        upcomingExpenseId: upId,
-        version: 1,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      batch.set(subDoc(uid, 'upcomingExpenses', upId), {
-        userId: uid,
-        description: sanitizeOptionalText(up.description, LIMITS.upcomingDescription) || 'Bill',
-        amountCentavos: Math.max(1, Math.min(LIMITS.maxCentavos, Math.round(up.amountCentavos || 1))),
-        categoryId: mapCatRef(up.categoryId),
-        accountId: mapAccRef(up.accountId),
-        dueDate: PATTERNS.date.test(up.dueDate) ? up.dueDate : new Date().toISOString().slice(0, 10),
-        status: 'paid',
-        paidTransactionId: txId,
-        paidAt: serverTimestamp(),
-        notes: sanitizeOptionalText(up.notes, LIMITS.notesShort),
-        version: 1,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      txIds.add(txId);
-      upIds.add(upId);
-    }
-    await wrapFs(() => batch.commit(), OperationType.CREATE, `users/${uid}/upcomingExpenses`);
-  }
-
-  for (const part of chunk(standaloneUpcoming, 5)) {
-    const batch = writeBatch(db);
-    for (const { up, upId } of part) {
-      batch.set(subDoc(uid, 'upcomingExpenses', upId), {
-        userId: uid,
-        description: sanitizeOptionalText(up.description, LIMITS.upcomingDescription) || 'Bill',
-        amountCentavos: Math.max(1, Math.min(LIMITS.maxCentavos, Math.round(up.amountCentavos || 1))),
-        categoryId: mapCatRef(up.categoryId),
-        accountId: mapAccRef(up.accountId),
-        dueDate: PATTERNS.date.test(up.dueDate) ? up.dueDate : new Date().toISOString().slice(0, 10),
-        status: 'upcoming',
-        paidTransactionId: null,
-        paidAt: null,
-        notes: sanitizeOptionalText(up.notes, LIMITS.notesShort),
-        version: 1,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      upIds.add(upId);
-    }
-    await wrapFs(() => batch.commit(), OperationType.CREATE, `users/${uid}/upcomingExpenses`);
-  }
-
-  // 4. Remaining Transactions
-  const remainingTx = (legacy.transactions ?? []).filter(
-    (t) => !migratedTxLegacyIds.has(t.id) && !txIds.has(resolveDocId(t.id)),
-  );
-  for (const part of chunk(remainingTx, 4)) {
-    const batch = writeBatch(db);
-    for (const tx of part) {
-      const txId = resolveDocId(tx.id);
-      const kind: TransactionKind = tx.kind === 'income' ? 'income' : 'expense';
-      const paymentStatus: PaymentStatus = kind === 'income' ? 'paid' : tx.paymentStatus === 'unpaid' ? 'unpaid' : 'paid';
-      const att = normalizeAttachment(tx.attachmentId, tx.attachment);
-      const upRefId = tx.upcomingExpenseId && upIds.has(resolveDocId(tx.upcomingExpenseId)) ? resolveDocId(tx.upcomingExpenseId) : null;
-      batch.set(subDoc(uid, 'transactions', txId), {
-        userId: uid,
-        kind,
-        amountCentavos: Math.max(1, Math.min(LIMITS.maxCentavos, Math.round(tx.amountCentavos || 1))),
-        title: sanitizeOptionalText(tx.title, LIMITS.transactionTitle) || 'Transaction',
-        categoryId: mapCatRef(tx.categoryId),
-        accountId: mapAccRef(tx.accountId),
-        transactionDate: PATTERNS.date.test(tx.transactionDate) ? tx.transactionDate : new Date().toISOString().slice(0, 10),
-        paymentStatus,
-        notes: sanitizeOptionalText(tx.notes, LIMITS.notesLong),
-        attachmentId: att.attachmentId,
-        attachment: att.attachment,
-        upcomingExpenseId: upRefId,
-        version: 1,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      txIds.add(txId);
-    }
-    await wrapFs(() => batch.commit(), OperationType.CREATE, `users/${uid}/transactions`);
-  }
-
-  // 5. Transfers
-  const trIds = new Set(trSnap.docs.map((d) => d.id));
-  const newTransfers = (legacy.transfers ?? []).filter((t) => {
-    const id = resolveDocId(t.id);
-    const fromId = mapAccRef(t.fromAccountId);
-    const toId = mapAccRef(t.toAccountId);
-    return !trIds.has(id) && fromId && toId && fromId !== toId;
-  });
-  for (const part of chunk(newTransfers, 5)) {
-    const batch = writeBatch(db);
-    for (const tr of part) {
-      const id = resolveDocId(tr.id);
-      batch.set(subDoc(uid, 'transfers', id), {
-        userId: uid,
-        fromAccountId: mapAccRef(tr.fromAccountId)!,
-        toAccountId: mapAccRef(tr.toAccountId)!,
-        amountCentavos: Math.max(1, Math.min(LIMITS.maxCentavos, Math.round(tr.amountCentavos || 1))),
-        transferDate: PATTERNS.date.test(tr.transferDate) ? tr.transferDate : new Date().toISOString().slice(0, 10),
-        notes: sanitizeOptionalText(tr.notes, LIMITS.notesShort),
-        version: 1,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-    await wrapFs(() => batch.commit(), OperationType.CREATE, `users/${uid}/transfers`);
-  }
-
-  // 6. Budgets
-  const budIds = new Set(budSnap.docs.map((d) => d.id));
-  const newBudgets = (legacy.budgets ?? []).filter((b) => !budIds.has(resolveDocId(b.id)) && mapCatRef(b.categoryId));
-  for (const part of chunk(newBudgets, 6)) {
-    const batch = writeBatch(db);
-    for (const b of part) {
-      const id = resolveDocId(b.id);
-      batch.set(subDoc(uid, 'budgets', id), {
-        userId: uid,
-        categoryId: mapCatRef(b.categoryId)!,
-        amountCentavos: Math.max(1, Math.min(LIMITS.maxCentavos, Math.round(b.amountCentavos || 1))),
-        period: VALID_BUDGET_PERIODS.has(b.period) ? b.period : 'monthly',
-        notes: sanitizeOptionalText(b.notes, LIMITS.notesShort),
-        version: 1,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-    await wrapFs(() => batch.commit(), OperationType.CREATE, `users/${uid}/budgets`);
-  }
-
-  // 7. Loans
-  const loanIds = new Set(loanSnap.docs.map((d) => d.id));
-  const loanIdMap = new Map<string, string>();
-  const newLoans: Array<{ id: string; raw: Loan }> = [];
-  for (const l of legacy.loans ?? []) {
-    const id = resolveDocId(l.id);
-    loanIdMap.set(l.id, id);
-    if (!loanIds.has(id)) {
-      loanIds.add(id);
-      newLoans.push({ id, raw: l });
-    }
-  }
-  for (const part of chunk(newLoans, 6)) {
-    const batch = writeBatch(db);
-    for (const { id, raw } of part) {
-      batch.set(subDoc(uid, 'loans', id), {
-        userId: uid,
-        direction: raw.direction === 'lent' ? 'lent' : 'borrowed',
-        counterparty: sanitizeOptionalText(raw.counterparty, LIMITS.counterparty) || 'Contact',
-        principalCentavos: Math.max(1, Math.min(LIMITS.maxCentavos, Math.round(raw.principalCentavos || 1))),
-        startDate: PATTERNS.date.test(raw.startDate) ? raw.startDate : new Date().toISOString().slice(0, 10),
-        dueDate: raw.dueDate && PATTERNS.date.test(raw.dueDate) ? raw.dueDate : null,
-        status: raw.status === 'settled' ? 'settled' : 'active',
-        notes: sanitizeOptionalText(raw.notes, LIMITS.notesShort),
-        version: 1,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-    await wrapFs(() => batch.commit(), OperationType.CREATE, `users/${uid}/loans`);
-  }
-
-  // 8. Loan Repayments
-  const repIds = new Set(repSnap.docs.map((d) => d.id));
-  const newReps = (legacy.loanRepayments ?? []).filter((r) => {
-    const id = resolveDocId(r.id);
-    const mappedLoan = loanIdMap.get(r.loanId);
-    return !repIds.has(id) && mappedLoan && loanIds.has(mappedLoan);
-  });
-  for (const part of chunk(newReps, 5)) {
-    const batch = writeBatch(db);
-    for (const r of part) {
-      const id = resolveDocId(r.id);
-      batch.set(subDoc(uid, 'loanRepayments', id), {
-        userId: uid,
-        loanId: loanIdMap.get(r.loanId)!,
-        amountCentavos: Math.max(1, Math.min(LIMITS.maxCentavos, Math.round(r.amountCentavos || 1))),
-        repaymentDate: PATTERNS.date.test(r.repaymentDate) ? r.repaymentDate : new Date().toISOString().slice(0, 10),
-        status: r.status === 'scheduled' ? 'scheduled' : 'completed',
-        accountId: mapAccRef(r.accountId),
-        notes: sanitizeOptionalText(r.notes, LIMITS.notesShort),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-    await wrapFs(() => batch.commit(), OperationType.CREATE, `users/${uid}/loanRepayments`);
-  }
-
-  // 9. Deliveries
-  const delIds = new Set(delSnap.docs.map((d) => d.id));
-  const newDeliveries = (legacy.deliveries ?? []).filter((d) => !delIds.has(resolveDocId(d.id)));
-  for (const part of chunk(newDeliveries, 6)) {
-    const batch = writeBatch(db);
-    for (const d of part) {
-      const id = resolveDocId(d.id);
-      const att = normalizeAttachment(d.attachmentId, d.attachment);
-      batch.set(subDoc(uid, 'deliveries', id), {
-        userId: uid,
-        platform: d.platform === 'TikTok Shop' ? 'TikTok Shop' : 'Shopee',
-        productName: sanitizeOptionalText(d.productName, LIMITS.productName) || 'Order',
-        orderRef: sanitizeOptionalText(d.orderRef, LIMITS.orderRef),
-        orderDate: PATTERNS.date.test(d.orderDate) ? d.orderDate : new Date().toISOString().slice(0, 10),
-        expectedArrivalDate: d.expectedArrivalDate && PATTERNS.date.test(d.expectedArrivalDate) ? d.expectedArrivalDate : null,
-        actualArrivalDate: d.actualArrivalDate && PATTERNS.date.test(d.actualArrivalDate) ? d.actualArrivalDate : null,
-        amountCentavos: Math.max(0, Math.min(LIMITS.maxCentavos, Math.round(d.amountCentavos || 0))),
-        status: VALID_DELIVERY_STATUSES.has(d.status) ? d.status : 'ordered',
-        notes: sanitizeOptionalText(d.notes, LIMITS.notesLong),
-        attachmentId: att.attachmentId,
-        attachment: att.attachment,
-        version: 1,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-    await wrapFs(() => batch.commit(), OperationType.CREATE, `users/${uid}/deliveries`);
-  }
-
-  // 10. Copy legacy user preferences if present, then mark migrated (one-way)
-  if (legacy.user) {
-    const prefUpdate: Record<string, unknown> = {
-      updatedAt: serverTimestamp(),
+    await updateDoc(userDocRef(uid), {
+      categoriesSeeded: true,
       syncVersion: increment(1),
-    };
-    if (legacy.user.displayName?.trim()) {
-      prefUpdate.displayName = sanitizeOptionalText(legacy.user.displayName, LIMITS.displayName);
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    // Guard against two devices creating the same brand-new workspace simultaneously.
+    const latest = await getDoc(userDocRef(uid)).catch(() => null);
+    if (latest?.exists() && Boolean(latest.data().categoriesSeeded)) {
+      return;
     }
-    if (VALID_CURRENCIES.has(legacy.user.currencyCode)) {
-      prefUpdate.currencyCode = legacy.user.currencyCode;
-    }
-    if (VALID_DATE_FORMATS.has(legacy.user.dateFormat)) {
-      prefUpdate.dateFormat = legacy.user.dateFormat;
-    }
-    if (VALID_THEMES.has(legacy.user.theme)) {
-      prefUpdate.theme = legacy.user.theme;
-    }
-    await wrapFs(() => updateDoc(userDocRef(uid), prefUpdate), OperationType.UPDATE, `users/${uid}`);
+    handleFirestoreError(err, OperationType.WRITE, `workspaces/${uid}/categories`);
   }
-
-  await wrapFs(
-    () =>
-      updateDoc(userDocRef(uid), {
-        migratedFromCloudSql: true,
-        syncVersion: increment(1),
-        updatedAt: serverTimestamp(),
-      }),
-    OperationType.UPDATE,
-    `users/${uid}`,
-  );
 }
 
-export async function ensureUserWorkspace(fbUser: FirebaseUser): Promise<UserProfile> {
-  const uid = fbUser.uid;
-  const email = (fbUser.email ?? '').trim();
-  if (!email) {
-    throw new ApiError(400, 'Your Google account did not return an email address.', 'MISSING_EMAIL');
+export async function ensureNamedWorkspace(rawName: string): Promise<UserProfile> {
+  const checked = validateWorkspaceName(rawName);
+  if (!checked.ok) {
+    throw new ApiError(400, checked.error, 'VALIDATION_ERROR');
   }
-  const userRef = userDocRef(uid);
-  const privateRef = doc(db, 'users', uid, 'private', 'info');
+  const { workspaceId, workspaceName } = checked;
+  const wsRef = workspaceDocRef(workspaceId);
 
-  let snap = await wrapFs(() => getDoc(userRef), OperationType.GET, `users/${uid}`);
+  let snap = await wrapFs(() => getDoc(wsRef), OperationType.GET, `workspaces/${workspaceId}`);
   let categoriesSeeded = false;
-  let migratedFromCloudSql = false;
+  let mutated = false;
 
   if (!snap.exists()) {
-    const displayName =
-      sanitizeOptionalText(fbUser.displayName || email.split('@')[0], LIMITS.displayName) || 'KwartaKo User';
-    const photoUrl = sanitizePhotoUrl(fbUser.photoURL);
+    const safeName = sanitizeRequiredText(workspaceName, LIMITS.workspaceName, 'Name');
     const initialTheme = getSavedLocalTheme();
-
-    const batch = writeBatch(db);
-    batch.set(userRef, {
-      userId: uid,
-      displayName,
-      photoUrl,
-      authProvider: 'google',
-      currencyCode: 'PHP',
-      dateFormat: 'MMM d, yyyy',
-      theme: initialTheme,
-      categoriesSeeded: false,
-      migratedFromCloudSql: false,
-      syncVersion: 1,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    batch.set(privateRef, {
-      userId: uid,
-      email,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    await wrapFs(() => batch.commit(), OperationType.CREATE, `users/${uid}`);
-  } else {
-    const data = snap.data();
-    categoriesSeeded = Boolean(data.categoriesSeeded);
-    migratedFromCloudSql = Boolean(data.migratedFromCloudSql);
-
-    // Sync Google avatar URL only if it changed (preserve customized displayName).
-    const nextPhoto = sanitizePhotoUrl(fbUser.photoURL);
-    if (nextPhoto !== (data.photoUrl ?? null)) {
-      await wrapFs(
-        () => updateDoc(userRef, { photoUrl: nextPhoto, updatedAt: serverTimestamp() }),
-        OperationType.UPDATE,
-        `users/${uid}`,
-      );
-    }
-
-    // Ensure split PII doc exists and matches verified token email.
-    const privSnap = await wrapFs(() => getDoc(privateRef), OperationType.GET, `users/${uid}/private/info`);
-    if (!privSnap.exists()) {
-      const batch = writeBatch(db);
-      batch.set(privateRef, {
-        userId: uid,
-        email,
+    try {
+      await setDoc(wsRef, {
+        userId: workspaceId,
+        workspaceName: safeName,
+        displayName: safeName,
+        authProvider: 'name',
+        currencyCode: 'PHP',
+        dateFormat: 'MMM d, yyyy',
+        theme: initialTheme,
+        categoriesSeeded: false,
+        syncVersion: 1,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      await wrapFs(() => batch.commit(), OperationType.CREATE, `users/${uid}/private/info`);
-    } else if (String(privSnap.data().email ?? '').toLowerCase() !== email.toLowerCase()) {
-      await wrapFs(
-        () => updateDoc(privateRef, { email, updatedAt: serverTimestamp() }),
-        OperationType.UPDATE,
-        `users/${uid}/private/info`,
-      );
+      mutated = true;
+    } catch (err) {
+      // If another device created this workspace concurrently, adopt it instead of failing.
+      const retrySnap = await getDoc(wsRef).catch(() => null);
+      if (retrySnap?.exists()) {
+        snap = retrySnap;
+        categoriesSeeded = Boolean(retrySnap.data().categoriesSeeded);
+      } else {
+        handleFirestoreError(err, OperationType.CREATE, `workspaces/${workspaceId}`);
+      }
     }
+  } else {
+    categoriesSeeded = Boolean(snap.data().categoriesSeeded);
   }
 
   if (!categoriesSeeded) {
-    await seedDefaultCategoriesIfNeeded(uid);
+    await seedDefaultCategoriesIfNeeded(workspaceId);
+    mutated = true;
   }
 
-  if (!migratedFromCloudSql) {
-    await tryMigrateFromCloudSql(uid);
+  if (mutated || !snap.exists()) {
+    snap = await wrapFs(() => getDoc(wsRef), OperationType.GET, `workspaces/${workspaceId}`);
   }
-
-  snap = await wrapFs(() => getDoc(userRef), OperationType.GET, `users/${uid}`);
-  return mapUserProfile(uid, snap.data() ?? {}, email);
+  return mapUserProfile(workspaceId, snap.data() ?? {}, workspaceName);
 }
 
 // --- Profile ---
@@ -1084,8 +663,8 @@ export async function updateUserProfile(
 
   const batch = writeBatch(db);
   batch.update(userDocRef(uid), patch);
-  batch.set(subDoc(uid, 'auditLogs', createIdempotencyKey()), auditPayload(uid, 'update_profile', 'user', uid));
-  await wrapFs(() => batch.commit(), OperationType.UPDATE, `users/${uid}`);
+  batch.set(subDoc(uid, 'auditLogs', createIdempotencyKey()), auditPayload(uid, 'update_profile', 'workspace', uid));
+  await wrapFs(() => batch.commit(), OperationType.UPDATE, `workspaces/${uid}`);
 
   const nextSync = current.syncVersion + 1;
   return {
@@ -1460,7 +1039,7 @@ export async function deleteCategoryDoc(
     for (const part of chunk(ops, 8)) {
       const batch = writeBatch(db);
       for (const op of part) op.apply(batch);
-      await wrapFs(() => batch.commit(), OperationType.UPDATE, `users/${uid}/categories/${cleanId}`);
+      await wrapFs(() => batch.commit(), OperationType.UPDATE, `workspaces/${uid}/categories/${cleanId}`);
     }
   }
 
@@ -2295,7 +1874,7 @@ export async function deleteLoanDoc(uid: string, id: string, currentData: Bootst
   for (const part of chunk(linkedReps, 8)) {
     const batch = writeBatch(db);
     for (const r of part) batch.delete(subDoc(uid, 'loanRepayments', r.id));
-    await wrapFs(() => batch.commit(), OperationType.DELETE, `users/${uid}/loanRepayments`);
+    await wrapFs(() => batch.commit(), OperationType.DELETE, `workspaces/${uid}/loanRepayments`);
   }
   const ref = subDoc(uid, 'loans', cleanId);
   const batch = writeBatch(db);
@@ -2631,7 +2210,7 @@ export async function listAuditLogs(uid: string): Promise<AuditLogRow[]> {
   const snap = await wrapFs(
     () => getDocs(scopedCollectionQuery(uid, 'auditLogs')),
     OperationType.LIST,
-    `users/${uid}/auditLogs`,
+    `workspaces/${uid}/auditLogs`,
   );
   return snap.docs
     .map((d) => {

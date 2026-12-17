@@ -1,12 +1,11 @@
 import React from 'react';
 import {
   FIREBASE_PROJECT_ID,
-  firebaseAuth,
   FIRESTORE_DATABASE_ID,
   isFirestoreQuotaError,
   parseFirestoreErrorInfo,
-  signOutFirebase,
 } from '../../lib/firebase.ts';
+import { clearSavedWorkspaceName, getSavedWorkspaceName } from '../../shared/workspace.ts';
 import { Button } from './Primitives.tsx';
 
 interface ErrorBoundaryState {
@@ -42,7 +41,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
         hasError: true,
         title: 'Access blocked by security rules',
         description:
-          'Cloud Firestore rejected this request. Make sure you are signed into a verified Google account and try reloading KwartaKo.',
+          'Cloud Firestore rejected this request. Try reloading KwartaKo or switching your sync name.',
         isQuota: false,
       };
     }
@@ -62,7 +61,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   render() {
     if (this.state.hasError) {
       const upgradeUrl = `https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/firestore/databases/${FIRESTORE_DATABASE_ID}/data?openUpgradeDialog=true`;
-      const isSignedIn = Boolean(firebaseAuth.currentUser);
+      const hasSavedName = Boolean(getSavedWorkspaceName());
 
       return (
         <div className="flex min-h-screen items-center justify-center bg-[#F6F4EE] p-6 text-[#161A18] dark:bg-[#161918] dark:text-[#F2F0EA]">
@@ -87,16 +86,15 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
             )}
             <div className="mt-6 flex flex-wrap justify-center gap-2.5">
               <Button onClick={() => window.location.reload()}>Reload KwartaKo</Button>
-              {isSignedIn && (
+              {hasSavedName && (
                 <Button
                   variant="secondary"
                   onClick={() => {
-                    void signOutFirebase().finally(() => {
-                      window.location.href = '/auth';
-                    });
+                    clearSavedWorkspaceName();
+                    window.location.href = '/auth';
                   }}
                 >
-                  Sign out
+                  Switch name
                 </Button>
               )}
             </div>

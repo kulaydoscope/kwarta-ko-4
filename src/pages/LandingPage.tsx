@@ -1,11 +1,12 @@
-import { useState } from 'react';
+import React, { useId, useRef, useState } from 'react';
 import { ArrowRight, Menu, Moon, Sun, X } from 'lucide-react';
 import { useAuthData } from '../context/AuthDataContext.tsx';
 import type { AppRoute } from '../shared/types.ts';
+import { MAX_WORKSPACE_NAME_LEN, validateWorkspaceName } from '../shared/workspace.ts';
 import { LandingPreview } from '../components/LandingPreview.tsx';
 import { PWAInstallButton } from '../components/PWAInstallButton.tsx';
 import { BrandMark } from '../components/ui/BrandMark.tsx';
-import { Button } from '../components/ui/Primitives.tsx';
+import { Button, FormError } from '../components/ui/Primitives.tsx';
 
 const HERO_LIGHT = '/src/assets/images/hero_contour_light_1797485732179.jpg';
 const HERO_DARK = '/src/assets/images/hero_contour_dark_1797485734537.jpg';
@@ -53,13 +54,13 @@ const FEATURES = [
     span: 'lg:col-span-1',
   },
   {
-    title: 'Private receipt and document storage',
-    body: 'Attach PNG, JPEG, WebP images or PDFs up to 5 MB to transactions and deliveries when running on the hosted server or configured object storage. Files stay outside Firestore documents.',
+    title: 'Receipt and document storage',
+    body: 'Optionally attach PNG, JPEG, WebP images or PDFs up to 5 MB when configured with object storage such as Firebase Storage or Cloudflare R2. Files stay outside Firestore documents.',
     span: 'lg:col-span-1',
   },
   {
     title: 'Persistent cross-device sync',
-    body: 'Every record lives in Firebase Cloud Firestore tied to your account — not browser-only storage — so refreshing, clearing cache, or switching devices keeps your history synced in real time.',
+    body: 'Every record lives in Firebase Cloud Firestore under your sync name — not browser-only storage — so refreshing, clearing cache, or opening the same name on another device keeps your history synced in real time.',
     span: 'lg:col-span-1',
   },
   {
@@ -72,8 +73,8 @@ const FEATURES = [
 const STEPS = [
   {
     num: '01.',
-    title: 'Create your account',
-    body: 'Sign in with Google. Default income and expense categories are prepared automatically in your private workspace.',
+    title: 'Enter your name',
+    body: 'Pick a name or nickname — no password required. Default income and expense categories are prepared automatically in your cloud workspace.',
   },
   {
     num: '02.',
@@ -95,13 +96,49 @@ const STEPS = [
 export function LandingPage({
   onNavigate,
 }: {
-  onNavigate: (route: AppRoute, opts?: { query?: string; hash?: string }) => void;
+  onNavigate: (route: AppRoute, opts?: { query?: string; hash?: string; replace?: boolean }) => void;
 }) {
-  const { user, resolvedDark, setThemePreference } = useAuthData();
+  const { user, resolvedDark, setThemePreference, openByName } = useAuthData();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [heroName, setHeroName] = useState('');
+  const [opening, setOpening] = useState(false);
+  const [heroError, setHeroError] = useState<string | null>(null);
+  const heroInputRef = useRef<HTMLInputElement | null>(null);
+  const heroInputId = useId();
 
   const toggleTheme = () => {
     void setThemePreference(resolvedDark ? 'light' : 'dark');
+  };
+
+  const focusHeroNameInput = () => {
+    setMobileMenuOpen(false);
+    if (heroInputRef.current) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      heroInputRef.current.focus({ preventScroll: true });
+    } else {
+      onNavigate('/auth');
+    }
+  };
+
+  const handleHeroSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (opening) return;
+    setHeroError(null);
+    const checked = validateWorkspaceName(heroName);
+    if (!checked.ok) {
+      setHeroError(checked.error);
+      heroInputRef.current?.focus();
+      return;
+    }
+    setOpening(true);
+    try {
+      await openByName(checked.workspaceName);
+      onNavigate('/dashboard', { replace: true });
+    } catch (err) {
+      setHeroError(err instanceof Error ? err.message : 'Could not open your ledger. Please try again.');
+    } finally {
+      setOpening(false);
+    }
   };
 
   return (
@@ -133,18 +170,6 @@ export function LandingPage({
             <a href="#about" className="whitespace-nowrap shrink-0 transition-colors hover:text-[#161A18] dark:hover:text-[#F2F0EA]">
               About
             </a>
-            {!user && (
-              <a
-                href="/auth"
-                onClick={(e) => {
-                  e.preventDefault();
-                  onNavigate('/auth', { query: 'mode=login' });
-                }}
-                className="whitespace-nowrap shrink-0 transition-colors hover:text-[#161A18] dark:hover:text-[#F2F0EA]"
-              >
-                Sign in
-              </a>
-            )}
           </nav>
 
           {/* Zone 3: Single primary action (+ compact mobile menu trigger) */}
@@ -154,8 +179,8 @@ export function LandingPage({
                 Open dashboard
               </Button>
             ) : (
-              <Button size="sm" onClick={() => onNavigate('/auth', { query: 'mode=register' })}>
-                Get started
+              <Button size="sm" onClick={focusHeroNameInput}>
+                Open ledger
               </Button>
             )}
             <button
@@ -197,19 +222,6 @@ export function LandingPage({
               >
                 About
               </a>
-              {!user && (
-                <a
-                  href="/auth"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    setMobileMenuOpen(false);
-                    onNavigate('/auth', { query: 'mode=login' });
-                  }}
-                  className="rounded-xl px-3 py-2.5 text-[#0F6A4B] hover:bg-[#EAF5F0] dark:text-[#3ECF9B] dark:hover:bg-[#18342A]"
-                >
-                  Sign in
-                </a>
-              )}
             </div>
           </nav>
         )}
@@ -240,34 +252,68 @@ export function LandingPage({
               Every peso, account, and parcel in one calm ledger.
             </h1>
             <p className="mt-5 max-w-xl text-base leading-relaxed text-[#454F4A] dark:text-[#B5BDB8] sm:text-lg">
-              KwartaKo brings together income, expenses, Philippine bank and e-wallet accounts, budgets, upcoming bills, loans, private receipts, and manual Shopee or TikTok Shop delivery tracking — backed by persistent cloud sync.
+              KwartaKo brings together income, expenses, Philippine bank and e-wallet accounts, budgets, upcoming bills, loans, and manual Shopee or TikTok Shop delivery tracking — backed by persistent cloud sync.
             </p>
-            <div className="mt-8 flex flex-wrap items-center gap-3">
+            <div className="mt-8">
               {user ? (
-                <Button size="lg" onClick={() => onNavigate('/dashboard')}>
-                  Go to dashboard
-                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                </Button>
-              ) : (
-                <>
-                  <Button size="lg" onClick={() => onNavigate('/auth', { query: 'mode=register' })}>
-                    Create account
+                <div className="flex flex-wrap items-center gap-3">
+                  <Button size="lg" onClick={() => onNavigate('/dashboard')}>
+                    Go to dashboard
                     <ArrowRight className="h-4 w-4" aria-hidden="true" />
                   </Button>
-                  <Button variant="secondary" size="lg" onClick={() => onNavigate('/auth', { query: 'mode=login' })}>
-                    Sign in
-                  </Button>
-                </>
+                  <button
+                    type="button"
+                    onClick={toggleTheme}
+                    aria-label={resolvedDark ? 'Switch to light theme' : 'Switch to dark theme'}
+                    className="inline-flex h-11 items-center gap-1.5 rounded-xl px-3 text-xs font-medium text-[#4A534E] transition-colors hover:bg-[#EAE6DC]/80 hover:text-[#161A18] dark:text-[#B0B8B3] dark:hover:bg-[#252B28] dark:hover:text-[#F2F0EA]"
+                  >
+                    {resolvedDark ? <Sun className="h-4 w-4" aria-hidden="true" /> : <Moon className="h-4 w-4" aria-hidden="true" />}
+                    {resolvedDark ? 'Light theme' : 'Dark theme'}
+                  </button>
+                </div>
+              ) : (
+                <form onSubmit={(e) => void handleHeroSubmit(e)} noValidate className="max-w-lg space-y-2.5">
+                  <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+                    <label htmlFor={heroInputId} className="sr-only">
+                      Your name
+                    </label>
+                    <input
+                      ref={heroInputRef}
+                      id={heroInputId}
+                      type="text"
+                      autoComplete="name"
+                      maxLength={MAX_WORKSPACE_NAME_LEN}
+                      placeholder="Enter your name to start or sync"
+                      value={heroName}
+                      disabled={opening}
+                      onChange={(e) => {
+                        setHeroName(e.target.value);
+                        if (heroError) setHeroError(null);
+                      }}
+                      className="h-11 min-w-0 flex-1 rounded-xl border border-[#DDD8CB] bg-white px-3.5 text-sm text-[#161A18] shadow-sm placeholder:text-[#86908A] transition-colors duration-150 focus:border-[#0F6A4B] focus:outline-none focus:ring-2 focus:ring-[#0F6A4B]/18 disabled:opacity-60 dark:border-[#323A36] dark:bg-[#1D211F] dark:text-[#F2F0EA] dark:placeholder:text-[#6E7772] dark:focus:border-[#3ECF9B] dark:focus:ring-[#3ECF9B]/20"
+                    />
+                    <Button type="submit" size="lg" loading={opening}>
+                      Open ledger
+                      <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                    </Button>
+                  </div>
+                  <FormError message={heroError} />
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                    <p className="text-xs leading-relaxed text-[#5C6660] dark:text-[#9DA6A1]">
+                      No password needed. Enter the same name on another device to sync.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={toggleTheme}
+                      aria-label={resolvedDark ? 'Switch to light theme' : 'Switch to dark theme'}
+                      className="inline-flex items-center gap-1.5 rounded-lg py-1 text-xs font-medium text-[#4A534E] transition-colors hover:text-[#161A18] dark:text-[#B0B8B3] dark:hover:text-[#F2F0EA]"
+                    >
+                      {resolvedDark ? <Sun className="h-3.5 w-3.5" aria-hidden="true" /> : <Moon className="h-3.5 w-3.5" aria-hidden="true" />}
+                      {resolvedDark ? 'Light theme' : 'Dark theme'}
+                    </button>
+                  </div>
+                </form>
               )}
-              <button
-                type="button"
-                onClick={toggleTheme}
-                aria-label={resolvedDark ? 'Switch to light theme' : 'Switch to dark theme'}
-                className="inline-flex h-11 items-center gap-1.5 rounded-xl px-3 text-xs font-medium text-[#4A534E] transition-colors hover:bg-[#EAE6DC]/80 hover:text-[#161A18] dark:text-[#B0B8B3] dark:hover:bg-[#252B28] dark:hover:text-[#F2F0EA]"
-              >
-                {resolvedDark ? <Sun className="h-4 w-4" aria-hidden="true" /> : <Moon className="h-4 w-4" aria-hidden="true" />}
-                {resolvedDark ? 'Light theme' : 'Dark theme'}
-              </button>
             </div>
           </div>
 
@@ -348,13 +394,13 @@ export function LandingPage({
               Clear separation between what is paid and what is planned.
             </h2>
             <p className="mt-4 text-base leading-relaxed text-[#4B5550] dark:text-[#B0B8B3]">
-              KwartaKo stores every amount as exact integer centavos inside Firebase Cloud Firestore, keeps every user&apos;s data strictly isolated behind authenticated security rules, and never treats browser cache as your primary database.
+              KwartaKo stores every amount as exact integer centavos inside Firebase Cloud Firestore, syncs each name-keyed workspace with strict schema and field validation rules, and never treats browser cache as your primary database.
             </p>
             <p className="mt-3 text-sm leading-relaxed text-[#58625D] dark:text-[#9DA6A1]">
               Shopee and TikTok Shop deliveries are tracked manually without connecting to unauthorized third-party scrapers, so order status updates stay completely under your control. You can also install KwartaKo directly from Chrome, Edge, or Safari as a Progressive Web App on Windows, Android, and iOS.
             </p>
             <div className="mt-7 flex flex-wrap items-center gap-3">
-              <Button onClick={() => onNavigate(user ? '/dashboard' : '/auth', user ? undefined : { query: 'mode=register' })}>
+              <Button onClick={() => (user ? onNavigate('/dashboard') : focusHeroNameInput())}>
                 {user ? 'Open your workspace' : 'Get started with KwartaKo'}
               </Button>
               <PWAInstallButton variant="secondary" showAlwaysGuide />
@@ -381,10 +427,10 @@ export function LandingPage({
             <a href="#about" className="hover:text-[#161A18] dark:hover:text-[#F2F0EA]">About</a>
             <button
               type="button"
-              onClick={() => onNavigate(user ? '/dashboard' : '/auth', user ? undefined : { query: 'mode=login' })}
+              onClick={() => onNavigate(user ? '/dashboard' : '/auth')}
               className="hover:text-[#161A18] dark:hover:text-[#F2F0EA]"
             >
-              {user ? 'Dashboard' : 'Sign in'}
+              {user ? 'Dashboard' : 'Open ledger'}
             </button>
             <span className="text-[#727C77] dark:text-[#78827D]">© {new Date().getFullYear()} KwartaKo</span>
           </div>

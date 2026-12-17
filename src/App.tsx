@@ -24,8 +24,8 @@ import { TransfersPage } from './pages/TransfersPage.tsx';
 import { UpcomingPage } from './pages/UpcomingPage.tsx';
 
 function AppRouter() {
-  const { authReady, user, data, loadingData, syncError, refreshAll, logout } = useAuthData();
-  const { route, search, navigate } = useRouter();
+  const { authReady, user, data, loadingData, syncError, refreshAll, switchWorkspace } = useAuthData();
+  const { route, navigate } = useRouter();
 
   const [txModalOpen, setTxModalOpen] = useState(false);
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
@@ -50,13 +50,13 @@ function AppRouter() {
   useEffect(() => {
     if (!authReady) return;
     if (isProtectedRoute(route) && !user) {
-      navigate('/auth', { query: 'mode=login', replace: true });
+      navigate('/auth', { replace: true });
     } else if (route === '/auth' && user) {
       navigate('/dashboard', { replace: true });
     }
   }, [authReady, user, route, navigate]);
 
-  // Clear modals when signing out
+  // Clear modals when switching workspace name
   useEffect(() => {
     if (!user) {
       setTxModalOpen(false);
@@ -83,7 +83,7 @@ function AppRouter() {
 
   if (route === '/auth') {
     if (user) return null;
-    return <AuthPage search={search} onNavigate={navigate} />;
+    return <AuthPage onNavigate={navigate} />;
   }
 
   if (!user) {
@@ -120,10 +120,11 @@ function AppRouter() {
                 <Button
                   variant="secondary"
                   onClick={() => {
-                    void logout().then(() => navigate('/'));
+                    switchWorkspace();
+                    navigate('/auth');
                   }}
                 >
-                  Sign out
+                  Switch name
                 </Button>
               </div>
             </div>

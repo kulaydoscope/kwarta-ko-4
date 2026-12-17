@@ -11,7 +11,6 @@ import {
   HandCoins,
   LayoutDashboard,
   ListOrdered,
-  LogOut,
   Moon,
   MoreHorizontal,
   Package,
@@ -97,7 +96,7 @@ export function AppShell({
   onQuickAddTransaction: () => void;
   children: React.ReactNode;
 }) {
-  const { user, syncStatus, syncError, lastSyncedAt, resolvedDark, setThemePreference, refreshAll, logout } =
+  const { user, syncStatus, syncError, lastSyncedAt, resolvedDark, setThemePreference, refreshAll, switchWorkspace } =
     useAuthData();
   const [moreOpen, setMoreOpen] = useState(false);
 
@@ -108,10 +107,10 @@ export function AppShell({
     onNavigate(next);
   };
 
-  const handleLogout = async () => {
+  const handleSwitchName = () => {
     setMoreOpen(false);
-    await logout();
-    onNavigate('/');
+    switchWorkspace();
+    onNavigate('/auth');
   };
 
   const syncLabel =
@@ -203,17 +202,21 @@ export function AppShell({
                   <p className="truncate text-xs font-semibold text-[#161A18] dark:text-[#F2F0EA]">
                     {user.displayName}
                   </p>
-                  <p className="truncate text-[11px] text-[#6B7570] dark:text-[#8B948F]">{user.email}</p>
+                  <p className="truncate text-[11px] text-[#6B7570] dark:text-[#8B948F]">
+                    {user.workspaceName && user.workspaceName !== user.displayName
+                      ? `Sync: ${user.workspaceName}`
+                      : 'Cloud synced'}
+                  </p>
                 </div>
               </button>
               <button
                 type="button"
-                onClick={() => void handleLogout()}
-                aria-label="Sign out"
-                title="Sign out"
+                onClick={handleSwitchName}
+                aria-label="Switch name"
+                title="Switch name"
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#5C6660] hover:bg-[#EFECE4] hover:text-[#161A18] dark:text-[#9DA6A1] dark:hover:bg-[#252B28] dark:hover:text-[#F2F0EA]"
               >
-                <LogOut className="h-4 w-4" aria-hidden="true" />
+                <ArrowLeftRight className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
           )}
@@ -373,16 +376,16 @@ export function AppShell({
             </div>
             <div className="mt-4 flex items-center justify-between gap-2 border-t border-[#ECE8DE] pt-3 dark:border-[#2B312E]">
               <PWAInstallButton variant="secondary" showAlwaysGuide />
-              <Button variant="ghost" size="sm" onClick={() => void handleLogout()}>
-                <LogOut className="h-4 w-4" aria-hidden="true" />
-                Sign out
+              <Button variant="ghost" size="sm" onClick={handleSwitchName}>
+                <ArrowLeftRight className="h-4 w-4" aria-hidden="true" />
+                Switch name
               </Button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Floating calculator available across the signed-in workspace */}
+      {/* Floating calculator available across the workspace */}
       <CalculatorWidget />
     </div>
   );

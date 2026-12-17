@@ -1,17 +1,14 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { ApiError, clearAttachmentMetaCache } from '../lib/api.ts';
 import {
   db,
-  firebaseAuth,
   handleFirestoreError,
   isFirestoreOfflineError,
   isFirestoreQuotaError,
   OperationType,
   parseFirestoreErrorInfo,
-  signInWithGooglePopup,
-  signOutFirebase,
+  setActiveWorkspaceContext,
 } from '../lib/firebase.ts';
 import {
   createAccountDoc,
@@ -32,7 +29,7 @@ import {
   deleteTransactionDoc,
   deleteTransferDoc,
   deleteUpcomingDoc,
-  ensureUserWorkspace,
+  ensureNamedWorkspace,
   fetchAllWorkspaceData,
   mapAccount,
   mapBudget,
@@ -67,6 +64,12 @@ import {
   updateUserProfile,
 } from '../lib/firestore-store.ts';
 import { useOnlineStatus } from '../hooks/usePWAInstall.ts';
+import {
+  clearSavedWorkspaceName,
+  getSavedWorkspaceName,
+  saveWorkspaceName,
+  validateWorkspaceName,
+} from '../shared/workspace.ts';
 import { useToast } from './ToastContext.tsx';
 import type {
   Account,
@@ -124,7 +127,7 @@ function toUserFacingError(err: unknown): Error {
   if (inner.toLowerCase().includes('permission') || inner.toLowerCase().includes('insufficient')) {
     return new ApiError(
       403,
-      'Permission denied by Firestore security rules. Refresh or check your account session.',
+      'Permission denied by Firestore security rules. Refresh or try switching your sync name.',
       'PERMISSION_DENIED',
     );
   }
@@ -153,9 +156,9 @@ interface AuthDataContextValue {
   resolvedDark: boolean;
   setThemePreference: (pref: ThemePreference) => Promise<void>;
 
-  // Auth actions
-  loginWithGoogle: () => Promise<void>;
-  logout: () => Promise<void>;
+  // Workspace actions (name-keyed, no sign-in required)
+  openByName: (rawName: string) => Promise<void>;
+  switchWorkspace: () => void;
   updateProfile: (input: {
     displayName?: string;
     currencyCode?: CurrencyCode;
@@ -280,7 +283,7 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
 
   const [authReady, setAuthReady] = useState(false);
   const [workspaceUid, setWorkspaceUid] = useState<string | null>(null);
-  const [workspaceEmail, setWorkspaceEmail] = useState<string>('');
+  const [workspaceName, setWorkspaceName] = useState<string>('');
   const [user, setUser] = useState<UserProfile | null>(null);
   const [data, setData] = useState<BootstrapData | null>(null);
   const [loadingData, setLoadingData] = useState(false);
@@ -296,6 +299,7 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
   const dataRef = useRef<BootstrapData | null>(null);
   const userRef = useRef<UserProfile | null>(null);
   const activeUidRef = useRef<string | null>(null);
+  const activeNameRef = useRef<string | null>(null);
   const initPromiseRef = useRef<{ uid: string; promise: Promise<UserProfile> } | null>(null);
   const appliedThemeForUidRef = useRef<string | null>(null);
 
@@ -326,13 +330,15 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
 
   const clearSessionState = useCallback(() => {
     activeUidRef.current = null;
+    activeNameRef.current = null;
     initPromiseRef.current = null;
     appliedThemeForUidRef.current = null;
     dataRef.current = null;
     userRef.current = null;
+    setActiveWorkspaceContext(null);
     clearAttachmentMetaCache();
     setWorkspaceUid(null);
-    setWorkspaceEmail('');
+    setWorkspaceName('');
     setUser(null);
     setData(null);
     setLoadingData(false);
@@ -342,107 +348,124 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
     setFatalError(null);
   }, []);
 
-  const ensureWorkspaceOnce = useCallback((fbUser: FirebaseUser): Promise<UserProfile> => {
-    if (initPromiseRef.current && initPromiseRef.current.uid === fbUser.uid) {
+  const ensureWorkspaceOnce = useCallback((uid: string, rawName: string): Promise<UserProfile> => {
+    if (initPromiseRef.current && initPromiseRef.current.uid === uid) {
       return initPromiseRef.current.promise;
     }
-    const promise = ensureUserWorkspace(fbUser).catch((err) => {
-      if (initPromiseRef.current?.uid === fbUser.uid) {
+    const promise = ensureNamedWorkspace(rawName).catch((err) => {
+      if (initPromiseRef.current?.uid === uid) {
         initPromiseRef.current = null;
       }
       throw err;
     });
-    initPromiseRef.current = { uid: fbUser.uid, promise };
+    initPromiseRef.current = { uid, promise };
     return promise;
   }, []);
 
-  // Auth readiness gate — listens strictly to Firebase Auth state changes.
+  // Restore the last entered sync name on mount (name string only; all records live in Cloud Firestore).
   useEffect(() => {
     let mounted = true;
+    const savedName = getSavedWorkspaceName();
 
-    const unsubscribe = onAuthStateChanged(firebaseAuth, (fbUser) => {
-      if (!mounted) return;
+    if (!savedName) {
+      clearSessionState();
+      setAuthReady(true);
+      return () => {
+        mounted = false;
+      };
+    }
 
-      if (!fbUser) {
-        clearSessionState();
-        setAuthReady(true);
-        return;
-      }
+    const checked = validateWorkspaceName(savedName);
+    if (!checked.ok) {
+      clearSavedWorkspaceName();
+      clearSessionState();
+      setAuthReady(true);
+      return () => {
+        mounted = false;
+      };
+    }
 
-      if (!fbUser.emailVerified) {
-        void signOutFirebase().catch(() => {});
-        clearSessionState();
-        setAuthReady(true);
-        pushToast('error', 'Please sign in with a Google account that has a verified email address.');
-        return;
-      }
+    const uid = checked.workspaceId;
+    const name = checked.workspaceName;
+    activeUidRef.current = uid;
+    activeNameRef.current = name;
+    setActiveWorkspaceContext(uid);
+    setLoadingData(true);
+    setSyncStatus(navigator.onLine ? 'syncing' : 'offline');
+    setSyncError(null);
 
-      const uid = fbUser.uid;
-      const email = (fbUser.email ?? '').trim();
-
-      // Switch cleanly when changing accounts.
-      if (activeUidRef.current && activeUidRef.current !== uid) {
-        clearSessionState();
-      }
-
-      activeUidRef.current = uid;
-      setLoadingData(true);
-      setSyncStatus(navigator.onLine ? 'syncing' : 'offline');
-      setSyncError(null);
-
-      void ensureWorkspaceOnce(fbUser)
-        .then((profile) => {
-          if (!mounted || activeUidRef.current !== uid) return;
-          setUser(profile);
-          if (appliedThemeForUidRef.current !== uid) {
-            appliedThemeForUidRef.current = uid;
-            setTheme(profile.theme);
-          }
-          setWorkspaceEmail(email);
-          setWorkspaceUid(uid);
-        })
-        .catch((err) => {
-          if (!mounted || activeUidRef.current !== uid) return;
-          const raw = err instanceof Error ? err.message : String(err);
-          const info = parseFirestoreErrorInfo(raw);
-          if (info && (isFirestoreQuotaError(info.error) || info.error.toLowerCase().includes('permission'))) {
-            setFatalError(err instanceof Error ? err : new Error(raw));
-            return;
-          }
-          const friendly = toUserFacingError(err);
-          setSyncStatus(navigator.onLine ? 'error' : 'offline');
-          setSyncError(friendly.message);
-          setLoadingData(false);
-          pushToast('error', friendly.message);
-        })
-        .finally(() => {
-          if (mounted) setAuthReady(true);
+    void ensureWorkspaceOnce(uid, name)
+      .then((profile) => {
+        if (!mounted || activeUidRef.current !== uid) return;
+        const resolvedName = profile.workspaceName || name;
+        activeNameRef.current = resolvedName;
+        saveWorkspaceName(resolvedName);
+        setUser(profile);
+        if (appliedThemeForUidRef.current !== uid) {
+          appliedThemeForUidRef.current = uid;
+          setTheme(profile.theme);
+        }
+        setWorkspaceName(resolvedName);
+        setWorkspaceUid(uid);
+      })
+      .catch((err) => {
+        if (!mounted || activeUidRef.current !== uid) return;
+        const raw = err instanceof Error ? err.message : String(err);
+        const info = parseFirestoreErrorInfo(raw);
+        if (info && (isFirestoreQuotaError(info.error) || info.error.toLowerCase().includes('permission'))) {
+          setFatalError(err instanceof Error ? err : new Error(raw));
+          return;
+        }
+        const friendly = toUserFacingError(err);
+        const now = new Date().toISOString();
+        // Keep the saved name and show a retryable workspace shell when temporarily offline.
+        setUser({
+          id: uid,
+          email: '',
+          workspaceName: name,
+          displayName: name,
+          photoUrl: null,
+          authProvider: 'name',
+          currencyCode: 'PHP',
+          dateFormat: 'MMM d, yyyy',
+          theme: getInitialTheme(),
+          syncVersion: 1,
+          createdAt: now,
+          updatedAt: now,
         });
-    });
+        setWorkspaceName(name);
+        setSyncStatus(navigator.onLine ? 'error' : 'offline');
+        setSyncError(friendly.message);
+        setLoadingData(false);
+        pushToast('error', friendly.message);
+      })
+      .finally(() => {
+        if (mounted) setAuthReady(true);
+      });
 
     return () => {
       mounted = false;
-      unsubscribe();
     };
   }, [clearSessionState, ensureWorkspaceOnce, pushToast]);
 
-  // Real-time bounded Firestore onSnapshot listeners (strictly gated on auth + workspace setup).
+  // Real-time bounded Firestore onSnapshot listeners (strictly gated on workspace setup).
   // Never writes to Firestore inside any snapshot callback.
   useEffect(() => {
     if (!authReady || !workspaceUid) return;
 
     const uid = workspaceUid;
-    const email = workspaceEmail;
+    const name = workspaceName;
     let active = true;
     const ready = new Set<string>();
 
     const draft: BootstrapData = {
       user: userRef.current ?? {
         id: uid,
-        email,
-        displayName: email.split('@')[0] || 'KwartaKo User',
+        email: '',
+        workspaceName: name,
+        displayName: name || 'KwartaKo User',
         photoUrl: null,
-        authProvider: 'google',
+        authProvider: 'name',
         currencyCode: 'PHP',
         dateFormat: 'MMM d, yyyy',
         theme: getInitialTheme(),
@@ -498,13 +521,13 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
 
     const unsubs = [
       onSnapshot(
-        doc(db, 'users', uid),
+        doc(db, 'workspaces', uid),
         (snap) => {
           if (!snap.exists()) return;
-          draft.user = mapUserProfile(uid, snap.data(), email);
+          draft.user = mapUserProfile(uid, snap.data(), name);
           flush('user');
         },
-        onListenerError(OperationType.GET, `users/${uid}`),
+        onListenerError(OperationType.GET, `workspaces/${uid}`),
       ),
       onSnapshot(
         scopedCollectionQuery(uid, 'accounts'),
@@ -512,7 +535,7 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
           draft.accounts = sortAccounts(snap.docs.map((d) => mapAccount(d.id, d.data())));
           flush('accounts');
         },
-        onListenerError(OperationType.LIST, `users/${uid}/accounts`),
+        onListenerError(OperationType.LIST, `workspaces/${uid}/accounts`),
       ),
       onSnapshot(
         scopedCollectionQuery(uid, 'categories'),
@@ -520,7 +543,7 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
           draft.categories = sortCategories(snap.docs.map((d) => mapCategory(d.id, d.data())));
           flush('categories');
         },
-        onListenerError(OperationType.LIST, `users/${uid}/categories`),
+        onListenerError(OperationType.LIST, `workspaces/${uid}/categories`),
       ),
       onSnapshot(
         scopedCollectionQuery(uid, 'transactions'),
@@ -528,7 +551,7 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
           draft.transactions = sortTransactions(snap.docs.map((d) => mapTransaction(d.id, d.data())));
           flush('transactions');
         },
-        onListenerError(OperationType.LIST, `users/${uid}/transactions`),
+        onListenerError(OperationType.LIST, `workspaces/${uid}/transactions`),
       ),
       onSnapshot(
         scopedCollectionQuery(uid, 'transfers'),
@@ -536,7 +559,7 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
           draft.transfers = sortTransfers(snap.docs.map((d) => mapTransfer(d.id, d.data())));
           flush('transfers');
         },
-        onListenerError(OperationType.LIST, `users/${uid}/transfers`),
+        onListenerError(OperationType.LIST, `workspaces/${uid}/transfers`),
       ),
       onSnapshot(
         scopedCollectionQuery(uid, 'upcomingExpenses'),
@@ -544,7 +567,7 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
           draft.upcomingExpenses = sortUpcoming(snap.docs.map((d) => mapUpcoming(d.id, d.data())));
           flush('upcomingExpenses');
         },
-        onListenerError(OperationType.LIST, `users/${uid}/upcomingExpenses`),
+        onListenerError(OperationType.LIST, `workspaces/${uid}/upcomingExpenses`),
       ),
       onSnapshot(
         scopedCollectionQuery(uid, 'budgets'),
@@ -552,7 +575,7 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
           draft.budgets = sortBudgets(snap.docs.map((d) => mapBudget(d.id, d.data())));
           flush('budgets');
         },
-        onListenerError(OperationType.LIST, `users/${uid}/budgets`),
+        onListenerError(OperationType.LIST, `workspaces/${uid}/budgets`),
       ),
       onSnapshot(
         scopedCollectionQuery(uid, 'loans'),
@@ -560,7 +583,7 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
           draft.loans = sortLoans(snap.docs.map((d) => mapLoan(d.id, d.data())));
           flush('loans');
         },
-        onListenerError(OperationType.LIST, `users/${uid}/loans`),
+        onListenerError(OperationType.LIST, `workspaces/${uid}/loans`),
       ),
       onSnapshot(
         scopedCollectionQuery(uid, 'loanRepayments'),
@@ -568,7 +591,7 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
           draft.loanRepayments = sortLoanRepayments(snap.docs.map((d) => mapLoanRepayment(d.id, d.data())));
           flush('loanRepayments');
         },
-        onListenerError(OperationType.LIST, `users/${uid}/loanRepayments`),
+        onListenerError(OperationType.LIST, `workspaces/${uid}/loanRepayments`),
       ),
       onSnapshot(
         scopedCollectionQuery(uid, 'deliveries'),
@@ -576,7 +599,7 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
           draft.deliveries = sortDeliveries(snap.docs.map((d) => mapDelivery(d.id, d.data())));
           flush('deliveries');
         },
-        onListenerError(OperationType.LIST, `users/${uid}/deliveries`),
+        onListenerError(OperationType.LIST, `workspaces/${uid}/deliveries`),
       ),
     ];
 
@@ -584,27 +607,38 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
       active = false;
       for (const unsub of unsubs) unsub();
     };
-  }, [authReady, workspaceEmail, workspaceUid]);
+  }, [authReady, workspaceName, workspaceUid]);
 
   const requireUid = (): string => {
-    const uid = activeUidRef.current ?? firebaseAuth.currentUser?.uid;
-    if (!uid) throw new ApiError(401, 'Please sign in to continue.', 'UNAUTHORIZED');
+    const uid = activeUidRef.current;
+    if (!uid) throw new ApiError(401, 'Enter your name to continue.', 'UNAUTHORIZED');
     return uid;
   };
 
   const refreshAll = useCallback(
     async (opts?: { silent?: boolean }) => {
-      const fbUser = firebaseAuth.currentUser;
-      if (!fbUser || !fbUser.emailVerified) return;
+      const currentName = activeNameRef.current ?? getSavedWorkspaceName();
+      if (!currentName) return;
+      const checked = validateWorkspaceName(currentName);
+      if (!checked.ok) return;
+      const uid = checked.workspaceId;
+      const name = checked.workspaceName;
+      activeUidRef.current = uid;
+      activeNameRef.current = name;
+      setActiveWorkspaceContext(uid);
+
       if (!opts?.silent && !dataRef.current) setLoadingData(true);
       setSyncStatus(navigator.onLine ? 'syncing' : 'offline');
       setSyncError(null);
       try {
-        await ensureWorkspaceOnce(fbUser);
-        const snapshot = await fetchAllWorkspaceData(fbUser.uid, (fbUser.email ?? '').trim());
+        await ensureWorkspaceOnce(uid, name);
+        const snapshot = await fetchAllWorkspaceData(uid, name);
+        const resolvedName = snapshot.user.workspaceName || name;
+        activeNameRef.current = resolvedName;
+        saveWorkspaceName(resolvedName);
         setUser(snapshot.user);
         setData(snapshot);
-        setWorkspaceEmail(snapshot.user.email);
+        setWorkspaceName(resolvedName);
         setWorkspaceUid(snapshot.user.id);
         setSyncStatus('synced');
         setLastSyncedAt(new Date().toISOString());
@@ -651,31 +685,56 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
     [refreshAll],
   );
 
-  // --- Auth actions ---
-  const loginWithGoogle = useCallback(async () => {
-    const cred = await signInWithGooglePopup();
-    if (!cred.user.emailVerified) {
-      await signOutFirebase().catch(() => {});
-      throw new ApiError(403, 'Please use a Google account with a verified email address.', 'UNVERIFIED_EMAIL');
-    }
-    activeUidRef.current = cred.user.uid;
-    const profile = await ensureWorkspaceOnce(cred.user);
-    setUser(profile);
-    appliedThemeForUidRef.current = cred.user.uid;
-    setTheme(profile.theme);
-    setWorkspaceEmail((cred.user.email ?? '').trim());
-    setWorkspaceUid(cred.user.uid);
-  }, [ensureWorkspaceOnce]);
+  // --- Workspace actions ---
+  const openByName = useCallback(
+    async (rawName: string) => {
+      const checked = validateWorkspaceName(rawName);
+      if (!checked.ok) {
+        throw new ApiError(400, checked.error, 'VALIDATION_ERROR');
+      }
+      const { workspaceId: uid, workspaceName: formattedName } = checked;
 
-  const logout = useCallback(async () => {
-    await signOutFirebase().catch(() => {});
+      if (activeUidRef.current && activeUidRef.current !== uid) {
+        clearSessionState();
+      }
+
+      activeUidRef.current = uid;
+      activeNameRef.current = formattedName;
+      setActiveWorkspaceContext(uid);
+      setLoadingData(true);
+      setSyncStatus(navigator.onLine ? 'syncing' : 'offline');
+      setSyncError(null);
+
+      try {
+        const profile = await ensureWorkspaceOnce(uid, formattedName);
+        if (activeUidRef.current !== uid) return;
+        const resolvedName = profile.workspaceName || formattedName;
+        activeNameRef.current = resolvedName;
+        saveWorkspaceName(resolvedName);
+        setUser(profile);
+        appliedThemeForUidRef.current = uid;
+        setTheme(profile.theme);
+        setWorkspaceName(resolvedName);
+        setWorkspaceUid(uid);
+      } catch (err) {
+        if (activeUidRef.current === uid) {
+          clearSessionState();
+        }
+        throw toUserFacingError(err);
+      }
+    },
+    [clearSessionState, ensureWorkspaceOnce],
+  );
+
+  const switchWorkspace = useCallback(() => {
+    clearSavedWorkspaceName();
     clearSessionState();
   }, [clearSessionState]);
 
   const updateProfile = useCallback<AuthDataContextValue['updateProfile']>(
     async (input) => {
       const current = userRef.current;
-      if (!current) throw new ApiError(401, 'Please sign in to continue.', 'UNAUTHORIZED');
+      if (!current) throw new ApiError(401, 'Enter your name to continue.', 'UNAUTHORIZED');
       const res = await runMutation((uid) => updateUserProfile(uid, current, input));
       setUser(res.user);
       setData((prev) => (prev ? { ...prev, user: res.user, syncVersion: res.syncVersion } : prev));
@@ -933,8 +992,8 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
       theme,
       resolvedDark,
       setThemePreference,
-      loginWithGoogle,
-      logout,
+      openByName,
+      switchWorkspace,
       updateProfile,
       refreshAll,
       createAccount,
@@ -990,8 +1049,8 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
       isOnline,
       lastSyncedAt,
       loadingData,
-      loginWithGoogle,
-      logout,
+      openByName,
+      switchWorkspace,
       markUpcomingPaid,
       refreshAll,
       resolvedDark,

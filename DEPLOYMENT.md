@@ -1,6 +1,6 @@
 # Deploying KwartaKo
 
-KwartaKo is a React + Vite Progressive Web App (PWA) backed by **Firebase Authentication (Google Sign-In)** and **Firebase Cloud Firestore (Enterprise Edition)** for persistent storage and real-time cross-device sync.
+KwartaKo is a React + Vite Progressive Web App (PWA) backed by **Firebase Cloud Firestore (Enterprise Edition)** for persistent storage and real-time cross-device sync using a user-entered sync name (no sign-in or password required).
 
 - **Firebase project ID:** `flash-pagoda-gg33w`
 - **Firestore database ID:** `ai-studio-kwartako4-ef9b3363-a53d-4f91-a88b-50e8c0fd4d96` (`asia-south1`)
@@ -33,37 +33,37 @@ Do **not** add a `public/_redirects` file with `/* /index.html 200` (Cloudflare 
    - **Environment variable:** `NODE_VERSION` = `22`
 3. Cloudflare Pages ignores `wrangler.jsonc` when `pages_build_output_dir` is omitted and automatically routes unmatched paths (such as `/dashboard` or `/settings`) to `/index.html` as long as there is no `404.html` or `_redirects` file in `dist/`.
 
-### Required: Authorize your domain for Google Sign-In
+### No Firebase Authorized Domains Setup Required
 
-- Open **Firebase Console → Authentication → Settings → Authorized domains**.
-- Add your `*.workers.dev` or `*.pages.dev` URL (and any custom domain you attach). Without this step, Google Sign-In will show an `auth/unauthorized-domain` error.
+Because KwartaKo uses name-keyed workspaces directly against Cloud Firestore instead of Firebase Google Sign-In popups, your `*.workers.dev`, `*.pages.dev`, or custom domain works immediately after deployment with no Firebase Console Authorized domains configuration.
 
-## 2. Hosted Server (AI Studio / Cloud Run) & Cloud SQL Migration
+## 2. Hosted Server (AI Studio / Cloud Run) & Preserved Legacy Data
 
 The Express server (`server.ts`, started with `npm start`) remains intact for environments that run Node.js alongside the legacy Cloud SQL PostgreSQL instance (`ai-studio-ef9b3363`):
 
-- Existing Cloud SQL rows are preserved and never deleted automatically.
-- On the first Firestore sign-in **from the hosted server**, KwartaKo automatically checks `/api/bootstrap` and migrates any existing accounts, categories, transactions, and settings once into Firestore.
-- If you previously created an account in Cloud SQL, sign in **once on the hosted AI Studio / Cloud Run URL** before switching to Cloudflare Pages so your existing record transfers over automatically.
+- Existing Cloud SQL rows are preserved and never deleted or modified automatically.
+- Existing authenticated `/users/{userId}` documents in Firestore (including `/users/{userId}/private/info`) remain preserved and strictly locked behind verified Firebase Auth ownership.
+- Express `/api/*` endpoints remain protected behind verified authentication and are not called by the name-based client flow.
 
 ## 3. Receipt & Document Attachments
 
 Images and PDFs are **never** stored inside Firestore documents (Firestore enforces a 1 MiB document limit). Only small metadata references (`id`, `fileName`, `mimeType`, `sizeBytes`, `createdAt`) are stored on transaction and delivery documents.
 
-- **On the hosted Express server:** uploads and private viewing continue to work via authenticated `/api/attachments` routes (PNG, JPEG, WebP, PDF, max 5 MB).
-- **On static hosts (Cloudflare Pages):** `/api/attachments` is not present, so attempting to upload or open a file displays an inline notice. To enable binary file storage on a static deployment, connect **Firebase Storage** or **Cloudflare R2** (via a small Worker or signed upload endpoint).
+- Because sign-in is disabled and static hosts (Cloudflare) do not serve authenticated `/api/attachments` routes, attempting to upload or open a file displays an inline notice.
+- To enable binary file storage alongside name-based sync, connect **Firebase Storage** or **Cloudflare R2** (via a dedicated Worker or signed upload endpoint) and review access controls carefully.
 
 ## 4. Firestore Schema & Security Rules
 
-- `firebase-blueprint.json` defines the 12 entities and collection paths under `/users/{userId}` (with email PII split into `/users/{userId}/private/info`).
-- `firestore.rules` enforces default-deny, verified-email ownership (`request.auth.token.email_verified == true && request.auth.uid == userId`), strict field whitelisting and length bounds matching `src/shared/validation.ts`, exact integer centavos, atomic bill mark-paid / reopen rules, and append-only audit logs.
-- Please review and audit `firestore.rules` carefully before sharing KwartaKo broadly with other users.
+- `firebase-blueprint.json` defines the active name-keyed `WorkspaceProfile` and 10 subcollections under `/workspaces/{workspaceId}` (no email or PII stored), plus the preserved legacy authenticated schema under `/users/{userId}` (with email PII isolated in `/users/{userId}/private/info`).
+- Workspace names are trimmed, NFKC-normalized, lowercased, and SHA-256 hashed into fixed 67-character `ws_<64-hex>` document IDs so the same name resolves identically across devices regardless of capitalization or extra spaces.
+- `firestore.rules` enforces default-deny, non-enumerable and non-deletable `/workspaces/{workspaceId}` roots (`allow list: if false`, `allow delete: if false`), bounded `list` queries matching `QUERY_LIMITS`, strict field whitelisting and length bounds matching `src/shared/validation.ts`, exact integer centavos, atomic bill mark-paid / reopen rules, and append-only audit logs.
+- **Privacy trade-off:** Because there is no password or login, anyone who has your app URL and enters the exact same sync name can view and edit that ledger. Choose a unique name or nickname, keep the URL private, and review `firestore.rules` carefully before sharing KwartaKo broadly.
 
 To validate locally before deploying:
 
 ```bash
 npx eslint firestore.rules
-npx tsx --test src/shared/finance.test.ts firestore.rules.test.ts
+npx tsx --test src/shared/workspace.test.ts src/shared/finance.test.ts firestore.rules.test.ts
 npm run lint
 npm run build
 ```
@@ -82,5 +82,4 @@ The service worker caches only the public app shell and fonts; Firestore traffic
 
 - **Cloud Firestore (Enterprise Edition, Spark plan):** Daily free-tier caps reset at midnight Pacific time — **50,000 read units**, **40,000 write units**, and **50,000 real-time update units** per day. See the Spark column under Enterprise edition at https://firebase.google.com/pricing#cloud-firestore, or upgrade in the Firebase Console:
   `https://console.firebase.google.com/project/flash-pagoda-gg33w/firestore/databases/ai-studio-kwartako4-ef9b3363-a53d-4f91-a88b-50e8c0fd4d96/data?openUpgradeDialog=true`
-- **Firebase Authentication:** Google Sign-In is configured on the Spark plan with no credit card required.
-- **Cloudflare Pages:** Free tier covers unlimited static requests and 500 builds/month.
+- **Cloudflare Pages / Workers Static Assets:** Free tier covers unlimited static requests and 500 builds/month.

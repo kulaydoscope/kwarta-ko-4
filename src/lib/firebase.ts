@@ -1,27 +1,18 @@
 import { getApp, getApps, initializeApp } from 'firebase/app';
-import {
-  browserLocalPersistence,
-  getAuth,
-  GoogleAuthProvider,
-  setPersistence,
-  signInWithPopup,
-  signOut,
-} from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-export const firebaseAuth = getAuth(app);
 
 export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
 export const FIRESTORE_DATABASE_ID = firebaseConfig.firestoreDatabaseId;
 
-// Keep Firebase Google sessions persistent across refreshes and tabs.
-void setPersistence(firebaseAuth, browserLocalPersistence).catch(() => {});
+let currentWorkspaceId: string | null = null;
 
-export const googleAuthProvider = new GoogleAuthProvider();
-googleAuthProvider.setCustomParameters({ prompt: 'select_account' });
+export function setActiveWorkspaceContext(workspaceId: string | null): void {
+  currentWorkspaceId = workspaceId;
+}
 
 export enum OperationType {
   CREATE = 'create',
@@ -57,16 +48,12 @@ export function handleFirestoreError(
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
-      userId: firebaseAuth.currentUser?.uid,
-      email: firebaseAuth.currentUser?.email,
-      emailVerified: firebaseAuth.currentUser?.emailVerified,
-      isAnonymous: firebaseAuth.currentUser?.isAnonymous,
-      tenantId: firebaseAuth.currentUser?.tenantId,
-      providerInfo:
-        firebaseAuth.currentUser?.providerData?.map((provider) => ({
-          providerId: provider.providerId,
-          email: provider.email,
-        })) || [],
+      userId: currentWorkspaceId,
+      email: null,
+      emailVerified: false,
+      isAnonymous: true,
+      tenantId: null,
+      providerInfo: [],
     },
     operationType,
     path,
@@ -115,25 +102,4 @@ async function testConnection() {
 
 if (typeof window !== 'undefined') {
   void testConnection();
-}
-
-export async function signInWithGooglePopup() {
-  return signInWithPopup(firebaseAuth, googleAuthProvider);
-}
-
-export async function signOutFirebase() {
-  if (firebaseAuth.currentUser) {
-    await signOut(firebaseAuth);
-  }
-}
-
-export async function getFirebaseIdToken(forceRefresh = false): Promise<string | null> {
-  await firebaseAuth.authStateReady();
-  const user = firebaseAuth.currentUser;
-  if (!user) return null;
-  try {
-    return await user.getIdToken(forceRefresh);
-  } catch {
-    return null;
-  }
 }

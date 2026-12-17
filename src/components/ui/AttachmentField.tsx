@@ -129,7 +129,7 @@ export function AttachmentField({
         </p>
       )}
       <p className="text-[11px] text-[#6B7570] dark:text-[#8B948F]">
-        Stored privately for your account only — never exposed via public links.
+        Optional receipt upload (requires configured object storage such as Firebase Storage or Cloudflare R2 when sign-in is disabled).
       </p>
     </div>
   );

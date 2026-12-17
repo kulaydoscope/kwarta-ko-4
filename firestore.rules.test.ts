@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { LIMITS, PATTERNS } from './src/shared/validation';
+import { LIMITS, PATTERNS, QUERY_LIMITS } from './src/shared/validation';
+import { deriveWorkspaceId } from './src/shared/workspace';
 
 const blueprint = JSON.parse(fs.readFileSync('firebase-blueprint.json', 'utf8'));
-const rulesPath = fs.existsSync('firestore.rules') ? 'firestore.rules' : 'DRAFT_firestore.rules';
+const rulesPath = fs.existsSync('DRAFT_firestore.rules') ? 'DRAFT_firestore.rules' : 'firestore.rules';
 const rulesText = fs.readFileSync(rulesPath, 'utf8');
 
 test('blueprint defines exact top-level schema and every path has a match block in rules', () => {
@@ -18,11 +19,16 @@ test('blueprint defines exact top-level schema and every path has a match block 
   }
   assert.ok(rulesText.includes("rules_version = '2';"));
   assert.ok(rulesText.includes('match /{document=**}'));
+  assert.ok(rulesText.includes('match /workspaces/{workspaceId}'));
+  assert.ok(rulesText.includes('match /users/{userId}'));
   assert.ok(rulesText.includes('request.auth.token.email_verified == true'));
 });
 
 test('blueprint maxLength bounds match validation.ts and firestore.rules verbatim', () => {
   const checks: Array<[string, string, number]> = [
+    ['WorkspaceProfile', 'workspaceName', LIMITS.workspaceName],
+    ['WorkspaceProfile', 'displayName', LIMITS.displayName],
+    ['WorkspaceProfile', 'userId', LIMITS.workspaceId],
     ['UserProfile', 'displayName', LIMITS.displayName],
     ['UserProfile', 'photoUrl', LIMITS.photoUrl],
     ['UserPrivateInfo', 'email', LIMITS.email],
@@ -43,91 +49,127 @@ test('blueprint maxLength bounds match validation.ts and firestore.rules verbati
   ];
   for (const [entity, prop, expected] of checks) {
     assert.equal(blueprint.entities[entity].properties[prop].maxLength, expected, `${entity}.${prop}`);
-    assert.ok(rulesText.includes(`<= ${expected}`), `rules missing <= ${expected} for ${entity}.${prop}`);
+    const hasExactOrLe = rulesText.includes(`<= ${expected}`) || rulesText.includes(`== ${expected}`);
+    assert.ok(hasExactOrLe, `rules missing <= ${expected} or == ${expected} for ${entity}.${prop}`);
   }
 });
 
-test('no blanket allow read/list without owner/resource check, auditLogs append-only, PII split', () => {
-  assert.equal(/allow\s+(read|list)\s*:\s*if\s+(true|isSignedIn\(\))\s*;/.test(rulesText), false);
+test('no blanket allow read/list/write, roots non-enumerable & non-deletable, auditLogs append-only, PII isolated', () => {
+  assert.equal(/allow\s+(read|list|write|get|create|update|delete)\s*:\s*if\s+(true|isSignedIn\(\))\s*;/.test(rulesText), false);
   const listMatches = [...rulesText.matchAll(/allow\s+list\s*:\s*if\s*([^;]+);/g)].map((m) => m[1].trim());
-  assert.ok(listMatches.length >= 12);
+  assert.ok(listMatches.length >= 23, `Expected >= 23 allow list statements, got ${listMatches.length}`);
   for (const expr of listMatches) {
-    assert.ok(
-      expr === 'false' || expr.includes('existing().userId == request.auth.uid'),
-      `Unsafe allow list expression: ${expr}`,
-    );
+    const isDenied = expr === 'false';
+    const isOwnerScoped = expr.includes('existing().userId == request.auth.uid');
+    const isWorkspaceScoped =
+      expr.includes('isValidWorkspaceId(workspaceId)') &&
+      expr.includes('existing().userId == workspaceId') &&
+      expr.includes('request.query.limit <=');
+    assert.ok(isDenied || isOwnerScoped || isWorkspaceScoped, `Unsafe allow list expression: ${expr}`);
   }
+
+  // Root /workspaces and /users must deny listing and deletion.
+  assert.match(rulesText, /match \/workspaces\/\{workspaceId\}[\s\S]*allow list:\s*if false;[\s\S]*allow delete:\s*if false;/);
+  assert.match(rulesText, /match \/users\/\{userId\}[\s\S]*allow list:\s*if false;[\s\S]*allow delete:\s*if false;/);
+
+  // Every QUERY_LIMITS cap appears in workspace list rules.
+  for (const cap of Object.values(QUERY_LIMITS)) {
+    assert.ok(rulesText.includes(`request.query.limit <= ${cap}`), `Missing query limit <= ${cap}`);
+  }
+
+  // WorkspaceProfile stores zero PII; email remains split in legacy UserPrivateInfo only.
+  assert.equal('email' in blueprint.entities.WorkspaceProfile.properties, false);
+  assert.equal('photoUrl' in blueprint.entities.WorkspaceProfile.properties, false);
   assert.equal('email' in blueprint.entities.UserProfile.properties, false);
   assert.equal('email' in blueprint.entities.UserPrivateInfo.properties, true);
-  assert.match(rulesText, /match \/auditLogs\/\{logId\}[\s\S]*allow update:\s*if false;\s*allow delete:\s*if false;/);
+
+  // Both auditLogs collections are append-only.
+  const auditMatches = rulesText.match(/match \/auditLogs\/\{logId\}[\s\S]*?allow update:\s*if false;\s*allow delete:\s*if false;/g);
+  assert.equal(auditMatches?.length, 2);
 });
 
 // Faithful contract checks for the "Dirty Dozen" adversarial payloads (from security_spec.md)
-interface AuthCtx {
-  uid: string;
-  emailVerified: boolean;
-}
 const SERVER_TIME = Symbol('request.time');
 const isValidId = (id: unknown): id is string =>
   typeof id === 'string' && id.length >= 1 && id.length <= 128 && PATTERNS.id.test(id);
+const isValidWorkspaceId = (id: unknown): id is string =>
+  typeof id === 'string' && id.length === 67 && PATTERNS.workspaceId.test(id);
 
-function canCreateAccount(auth: AuthCtx | null, pathUserId: string, docId: string, data: Record<string, unknown>, userExistsAfter: boolean) {
-  if (!auth || !auth.emailVerified || auth.uid !== pathUserId) return false;
-  if (!isValidId(pathUserId) || !isValidId(docId)) return false;
-  const keys = ['userId', 'name', 'accountType', 'institution', 'openingBalanceCentavos', 'color', 'notes', 'isArchived', 'version', 'createdAt', 'updatedAt'];
+function canCreateWorkspaceAccount(
+  pathWorkspaceId: string,
+  docId: string,
+  data: Record<string, unknown>,
+  workspaceExistsAfter: boolean,
+) {
+  if (!isValidWorkspaceId(pathWorkspaceId) || !isValidId(docId)) return false;
+  const keys = [
+    'userId',
+    'name',
+    'accountType',
+    'institution',
+    'openingBalanceCentavos',
+    'color',
+    'notes',
+    'isArchived',
+    'version',
+    'createdAt',
+    'updatedAt',
+  ];
   if (!keys.every((k) => k in data) || Object.keys(data).some((k) => !keys.includes(k))) return false;
-  if (data.userId !== pathUserId || data.userId !== auth.uid) return false;
+  if (data.userId !== pathWorkspaceId) return false;
   if (typeof data.name !== 'string' || data.name.length < 1 || data.name.length > 80) return false;
   if (typeof data.notes !== 'string' || data.notes.length > 500) return false;
   if (typeof data.openingBalanceCentavos !== 'number' || !Number.isInteger(data.openingBalanceCentavos)) return false;
   if (data.version !== 1 || data.createdAt !== SERVER_TIME || data.updatedAt !== SERVER_TIME) return false;
-  return userExistsAfter;
+  return workspaceExistsAfter;
 }
 
 test('Dirty Dozen adversarial payloads are rejected', () => {
-  const uidA: AuthCtx = { uid: 'uidA', emailVerified: true };
-  const unverified: AuthCtx = { uid: 'uidA', emailVerified: false };
+  const wsA = deriveWorkspaceId('Divine Nicole');
+  const wsB = deriveWorkspaceId('Someone Else');
   const baseAcc = {
-    userId: 'uidA',
-    name: 'BPI',
-    accountType: 'bank',
-    institution: 'BPI',
+    userId: wsA,
+    name: 'GCash',
+    accountType: 'ewallet',
+    institution: 'GCash',
     openingBalanceCentavos: 100000,
-    color: '#9E1B22',
+    color: '#006CE6',
     notes: '',
     isArchived: false,
     version: 1,
     createdAt: SERVER_TIME,
     updatedAt: SERVER_TIME,
   };
-  assert.equal(canCreateAccount(uidA, 'uidA', 'acc-1', baseAcc, true), true);
+  assert.equal(canCreateWorkspaceAccount(wsA, 'acc-1', baseAcc, true), true);
 
-  // 1. Identity spoofing
-  assert.equal(canCreateAccount(uidA, 'uidA', 'acc-1', { ...baseAcc, userId: 'uidB' }, true), false);
-  // 2. Cross-user PII read
-  assert.equal(uidA.uid === 'uidB', false);
-  // 3. Unverified email write
-  assert.equal(canCreateAccount(unverified, 'uidA', 'acc-1', baseAcc, true), false);
-  // 4. Shadow field injection
-  assert.equal(canCreateAccount(uidA, 'uidA', 'acc-1', { ...baseAcc, isAdmin: true }, true), false);
-  // 5. Path ID poisoning
-  assert.equal(canCreateAccount(uidA, 'uidA', 'a'.repeat(200), baseAcc, true), false);
-  assert.equal(canCreateAccount(uidA, 'uidA', '../evil', baseAcc, true), false);
-  // 6. Backdated timestamp forge
-  assert.equal(canCreateAccount(uidA, 'uidA', 'acc-1', { ...baseAcc, createdAt: '2020-01-01T00:00:00Z' }, true), false);
-  // 7. Float centavo drift / negative tx amount
-  assert.equal(canCreateAccount(uidA, 'uidA', 'acc-1', { ...baseAcc, openingBalanceCentavos: 12.5 }, true), false);
-  assert.equal(Number.isInteger(-100) && -100 >= 1, false);
-  // 8. Self-transfer abuse
+  // 1. Workspace enumeration
+  assert.match(rulesText, /match \/workspaces\/\{workspaceId\}\s*\{\s*allow get:[\s\S]*?allow list:\s*if false;/);
+  // 2. Invalid / raw-name workspace ID
+  assert.equal(canCreateWorkspaceAccount('divine', 'acc-1', { ...baseAcc, userId: 'divine' }, true), false);
+  assert.equal(canCreateWorkspaceAccount('ws_nothex' + 'z'.repeat(58), 'acc-1', baseAcc, true), false);
+  // 3. Cross-workspace spoofing
+  assert.equal(canCreateWorkspaceAccount(wsA, 'acc-1', { ...baseAcc, userId: wsB }, true), false);
+  // 4. Unauthenticated legacy PII read blocked
+  assert.match(rulesText, /match \/private\/\{docId\}\s*\{\s*allow get:\s*if isOwner\(userId\)/);
+  // 5. Unbounded workspace list query blocked
+  assert.match(rulesText, /match \/transactions\/\{transactionId\}[\s\S]*?request\.query\.limit <= 2000/);
+  // 6. Shadow field injection & immutable workspaceName
+  assert.equal(canCreateWorkspaceAccount(wsA, 'acc-1', { ...baseAcc, isAdmin: true }, true), false);
+  assert.match(rulesText, /incoming\(\)\.workspaceName == existing\(\)\.workspaceName/);
+  // 7. Path ID poisoning
+  assert.equal(canCreateWorkspaceAccount(wsA, 'a'.repeat(200), baseAcc, true), false);
+  assert.equal(canCreateWorkspaceAccount(wsA, '../evil', baseAcc, true), false);
+  // 8. Backdated timestamp forge
+  assert.equal(canCreateWorkspaceAccount(wsA, 'acc-1', { ...baseAcc, createdAt: '2020-01-01T00:00:00Z' }, true), false);
+  // 9. Float centavo drift / negative tx amount
+  assert.equal(canCreateWorkspaceAccount(wsA, 'acc-1', { ...baseAcc, openingBalanceCentavos: 12.5 }, true), false);
+  assert.match(rulesText, /isValidCentavos\(data\.amountCentavos, 1\)/);
+  // 10. Self-transfer abuse
   assert.match(rulesText, /data\.fromAccountId != data\.toAccountId/);
-  // 9. Orphaned reference (userExistsAfter / accountExistsAfter)
-  assert.equal(canCreateAccount(uidA, 'uidA', 'acc-1', baseAcc, false), false);
-  assert.match(rulesText, /accountExistsAfter\(userId, incoming\(\)\.accountId\)/);
-  // 10. Non-atomic upcoming bill mark-paid
-  assert.match(rulesText, /txExistsAfter\(userId, incoming\(\)\.paidTransactionId\)/);
-  // 11. Edit paid upcoming bill blocked
+  // 11. Non-atomic upcoming bill mark-paid & edit paid bill blocked
+  assert.match(rulesText, /wsTxExistsAfter\(workspaceId, incoming\(\)\.paidTransactionId\)/);
   assert.match(rulesText, /existing\(\)\.status == 'upcoming'[\s\S]*incoming\(\)\.status == 'upcoming'/);
-  // 12. Value poisoning (oversized notes) & append-only auditLogs
-  assert.equal(canCreateAccount(uidA, 'uidA', 'acc-1', { ...baseAcc, notes: 'x'.repeat(2000) }, true), false);
-  assert.match(rulesText, /allow update:\s*if false;\s*allow delete:\s*if false;/);
+  // 12. Value poisoning & orphaned workspace parent
+  assert.equal(canCreateWorkspaceAccount(wsA, 'acc-1', { ...baseAcc, notes: 'x'.repeat(2000) }, true), false);
+  assert.equal(canCreateWorkspaceAccount(wsA, 'acc-1', baseAcc, false), false);
 });

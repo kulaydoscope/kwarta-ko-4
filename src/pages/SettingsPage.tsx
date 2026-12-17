@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useState } from 'react';
-import { Archive, ArchiveRestore, Download, LogOut, Pencil, Plus, Shield, Trash2 } from 'lucide-react';
+import { Archive, ArchiveRestore, ArrowLeftRight, Check, Copy, Download, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useAuthData } from '../context/AuthDataContext.tsx';
 import { useToast } from '../context/ToastContext.tsx';
 import { ApiError, triggerBlobDownload } from '../lib/api.ts';
@@ -38,7 +38,7 @@ export function SettingsPage({ onNavigate }: { onNavigate: (route: AppRoute) => 
     theme,
     setThemePreference,
     updateProfile,
-    logout,
+    switchWorkspace,
     createCategory,
     updateCategory,
     deleteCategory,
@@ -69,9 +69,10 @@ export function SettingsPage({ onNavigate }: { onNavigate: (route: AppRoute) => 
   const [reassignToId, setReassignToId] = useState('');
   const [deleteCatLoading, setDeleteCatLoading] = useState(false);
 
-  // Security
+  // Sync & activity
   const [logs, setLogs] = useState<AuditLogRow[] | null>(null);
   const [logsLoading, setLogsLoading] = useState(false);
+  const [copiedSyncName, setCopiedSyncName] = useState(false);
 
   useEffect(() => {
     if (user) {
@@ -211,7 +212,7 @@ export function SettingsPage({ onNavigate }: { onNavigate: (route: AppRoute) => 
       application: 'KwartaKo',
       profile: {
         displayName: user.displayName,
-        email: user.email,
+        syncName: user.workspaceName || user.displayName,
         currencyCode: user.currencyCode,
         dateFormat: user.dateFormat,
       },
@@ -270,9 +271,22 @@ export function SettingsPage({ onNavigate }: { onNavigate: (route: AppRoute) => 
     triggerBlobDownload(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `kwartako-deliveries-${today}.csv`);
   };
 
-  const handleSignOut = async () => {
-    await logout();
-    onNavigate('/');
+  const syncName = user.workspaceName || user.displayName;
+
+  const handleCopySyncName = async () => {
+    try {
+      await navigator.clipboard.writeText(syncName);
+      setCopiedSyncName(true);
+      pushToast('success', 'Sync name copied.');
+      window.setTimeout(() => setCopiedSyncName(false), 2000);
+    } catch {
+      pushToast('info', `Copy this name manually: ${syncName}`);
+    }
+  };
+
+  const handleSwitchName = () => {
+    switchWorkspace();
+    onNavigate('/auth');
   };
 
   const visibleCategories = data.categories
@@ -287,18 +301,23 @@ export function SettingsPage({ onNavigate }: { onNavigate: (route: AppRoute) => 
     <div className="space-y-6">
       <PageHeader
         title="Settings"
-        subtitle="Manage your profile, appearance, currency, categories, backups, installability, and account security."
+        subtitle="Manage your profile, sync name, appearance, currency, categories, backups, and installability."
       />
 
       {/* Profile & Display Preferences */}
       <Surface padding="md">
         <h2 className="text-base font-semibold text-[#161A18] dark:text-[#F2F0EA]">Profile &amp; preferences</h2>
         <p className="mt-0.5 text-xs text-[#6B7570] dark:text-[#8B948F]">
-          Signed in with Google · synced in real time via Firebase Cloud Firestore.
+          Synced in real time via Firebase Cloud Firestore using your sync name.
         </p>
 
         <form onSubmit={(e) => void handleSaveProfile(e)} className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Field label="Display name" htmlFor={`${baseId}-name`} required>
+          <Field
+            label="Display name"
+            htmlFor={`${baseId}-name`}
+            hint="Shown in the app greeting and sidebar."
+            required
+          >
             <Input
               id={`${baseId}-name`}
               maxLength={80}
@@ -306,8 +325,32 @@ export function SettingsPage({ onNavigate }: { onNavigate: (route: AppRoute) => 
               onChange={(e) => setDisplayName(e.target.value)}
             />
           </Field>
-          <Field label="Email address" htmlFor={`${baseId}-email`}>
-            <Input id={`${baseId}-email`} value={user.email} disabled />
+          <Field
+            label="Sync name"
+            htmlFor={`${baseId}-syncname`}
+            hint="Enter this exact name on another device to open this same ledger. Upper/lowercase doesn't matter."
+          >
+            <div className="flex items-center gap-2">
+              <Input id={`${baseId}-syncname`} value={syncName} disabled className="min-w-0 flex-1" />
+              <Button
+                variant="secondary"
+                size="md"
+                onClick={() => void handleCopySyncName()}
+                aria-label="Copy sync name"
+              >
+                {copiedSyncName ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-[#0F6A4B] dark:text-[#3ECF9B]" aria-hidden="true" />
+                    Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                    Copy
+                  </>
+                )}
+              </Button>
+            </div>
           </Field>
           <Field label="Currency format" htmlFor={`${baseId}-currency`}>
             <Select
@@ -452,7 +495,7 @@ export function SettingsPage({ onNavigate }: { onNavigate: (route: AppRoute) => 
             KwartaKo is an installable Progressive Web App (PWA) for Windows, Android, and iOS home screens. It is not a native Apple App Store or Google Play binary.
           </p>
           <p className="text-xs leading-relaxed text-[#6B7570] dark:text-[#8B948F]">
-            Only the app shell is cached for offline loading; all private financial records are stored in Firebase Cloud Firestore and require an active connection to sync.
+            Only the app shell is cached for offline loading; all your records are stored in Firebase Cloud Firestore and sync automatically whenever you are online.
           </p>
           <div className="pt-1">
             <PWAInstallButton variant="primary" showAlwaysGuide />
@@ -481,21 +524,25 @@ export function SettingsPage({ onNavigate }: { onNavigate: (route: AppRoute) => 
         </Surface>
       </div>
 
-      {/* Security & Sessions */}
+      {/* Sync & Activity */}
       <Surface padding="md" className="space-y-5">
         <div className="flex items-center gap-2">
-          <Shield className="h-4.5 w-4.5 text-[#0F6A4B] dark:text-[#3ECF9B]" aria-hidden="true" />
-          <h2 className="text-base font-semibold text-[#161A18] dark:text-[#F2F0EA]">Security &amp; sessions</h2>
+          <RefreshCw className="h-4.5 w-4.5 text-[#0F6A4B] dark:text-[#3ECF9B]" aria-hidden="true" />
+          <h2 className="text-base font-semibold text-[#161A18] dark:text-[#F2F0EA]">Sync &amp; activity</h2>
         </div>
 
         <p className="text-sm leading-relaxed text-[#5C6660] dark:text-[#9DA6A1]">
-          Your sign-in credentials are managed by Google via Firebase Authentication. Manage your password, 2-step verification, and revoke access on other devices from your Google Account security settings.
+          KwartaKo uses your sync name with no password. Anyone who opens this app link and enters the exact same sync name can view and edit this ledger — choose a unique name or nickname and keep your link private.
         </p>
 
         <div className="flex flex-wrap items-center gap-2.5 border-t border-[#ECE8DE] pt-4 dark:border-[#29302C]">
-          <Button variant="secondary" size="sm" onClick={() => void handleSignOut()}>
-            <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-            Sign out
+          <Button variant="secondary" size="sm" onClick={() => void handleCopySyncName()}>
+            {copiedSyncName ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
+            Copy sync name
+          </Button>
+          <Button variant="secondary" size="sm" onClick={handleSwitchName}>
+            <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
+            Switch name
           </Button>
           <Button variant="ghost" size="sm" loading={logsLoading} onClick={() => void loadAuditLogs()}>
             {logs ? 'Refresh activity log' : 'View recent activity'}
@@ -504,7 +551,7 @@ export function SettingsPage({ onNavigate }: { onNavigate: (route: AppRoute) => 
 
         {logs && (
           <div className="rounded-xl bg-[#FAF9F5] p-4 dark:bg-[#171B19]">
-            <p className="mb-2 text-xs font-semibold text-[#2E3632] dark:text-[#D5DBD7]">Recent account activity</p>
+            <p className="mb-2 text-xs font-semibold text-[#2E3632] dark:text-[#D5DBD7]">Recent workspace activity</p>
             {logs.length === 0 ? (
               <p className="text-xs text-[#6B7570] dark:text-[#8B948F]">No recent actions recorded.</p>
             ) : (

@@ -1,4 +1,3 @@
-import { getFirebaseIdToken } from './firebase.ts';
 import type { AttachmentMeta } from '../shared/types.ts';
 
 export class ApiError extends Error {
@@ -23,9 +22,9 @@ export class ApiError extends Error {
 }
 
 const STATIC_HOST_UPLOAD_MSG =
-  'Receipt uploads are unavailable on this static host. Images and PDFs are not stored inside Firestore documents — enable Firebase Storage or Cloudflare R2, or upload from the hosted server.';
+  'Receipt file uploads are unavailable while sign-in is disabled or on a static host. Images and PDFs are not stored inside Firestore documents — connect Firebase Storage or Cloudflare R2 to enable file uploads.';
 const STATIC_HOST_VIEW_MSG =
-  'Private receipt viewing requires the hosted file server or object storage (Firebase Storage or Cloudflare R2).';
+  'Receipt file viewing requires connected object storage (Firebase Storage or Cloudflare R2) or an authenticated file server.';
 
 // In-memory cache mapping freshly uploaded attachment IDs to their metadata for Firestore records.
 const attachmentMetaCache = new Map<string, AttachmentMeta>();
@@ -74,7 +73,7 @@ export interface ApiRequestOptions {
   retries?: number;
 }
 
-async function buildHeaders(options: ApiRequestOptions, isJson: boolean, forceRefreshToken = false): Promise<Headers> {
+async function buildHeaders(options: ApiRequestOptions, isJson: boolean): Promise<Headers> {
   const headers = new Headers();
   headers.set('X-Requested-With', 'XMLHttpRequest');
   headers.set('Accept', 'application/json');
@@ -83,12 +82,6 @@ async function buildHeaders(options: ApiRequestOptions, isJson: boolean, forceRe
   }
   if (options.idempotencyKey) {
     headers.set('X-Idempotency-Key', options.idempotencyKey);
-  }
-  if (!options.skipAuthHeader) {
-    const token = await getFirebaseIdToken(forceRefreshToken);
-    if (token) {
-      headers.set('Authorization', `Bearer ${token}`);
-    }
   }
   return headers;
 }
@@ -102,11 +95,10 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
   const maxAttempts = options.retries !== undefined ? Math.max(1, options.retries) : canRetry ? 3 : 1;
 
   let lastError: unknown;
-  let refreshedOnce = false;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
-      const headers = await buildHeaders(options, hasBody, false);
+      const headers = await buildHeaders(options, hasBody);
       const res = await fetch(path, {
         method,
         headers,
@@ -114,35 +106,6 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
         credentials: 'same-origin',
         signal: options.signal,
       });
-
-      // Retry once with refreshed Firebase ID token if a Bearer token just expired.
-      if (res.status === 401 && !refreshedOnce && !options.skipAuthHeader && headers.has('Authorization')) {
-        refreshedOnce = true;
-        const freshHeaders = await buildHeaders(options, hasBody, true);
-        if (freshHeaders.has('Authorization')) {
-          const retryRes = await fetch(path, {
-            method,
-            headers: freshHeaders,
-            body: hasBody ? JSON.stringify(options.body) : undefined,
-            credentials: 'same-origin',
-            signal: options.signal,
-          });
-          if (retryRes.ok) {
-            if (retryRes.status === 204) return undefined as T;
-            if (!isJsonResponse(retryRes)) {
-              throw new ApiError(502, 'Backend API is unavailable on this static host.', 'NON_JSON_RESPONSE');
-            }
-            return (await retryRes.json()) as T;
-          }
-          const payload = isJsonResponse(retryRes) ? await retryRes.json().catch(() => ({})) : {};
-          throw new ApiError(
-            retryRes.status,
-            typeof payload.error === 'string' ? payload.error : 'Authentication required.',
-            typeof payload.code === 'string' ? payload.code : 'UNAUTHORIZED',
-            payload.details,
-          );
-        }
-      }
 
       if (res.ok) {
         if (res.status === 204) return undefined as T;
@@ -221,10 +184,6 @@ export async function uploadAttachmentFile(file: File): Promise<{
   headers.set('X-Requested-With', 'XMLHttpRequest');
   headers.set('Content-Type', file.type || 'application/octet-stream');
   headers.set('X-File-Name', encodeURIComponent(file.name));
-  const token = await getFirebaseIdToken();
-  if (token) {
-    headers.set('Authorization', `Bearer ${token}`);
-  }
 
   let res: Response;
   try {
@@ -239,7 +198,7 @@ export async function uploadAttachmentFile(file: File): Promise<{
   }
 
   if (!res.ok) {
-    if (res.status === 404 || res.status === 405 || !isJsonResponse(res)) {
+    if (res.status === 401 || res.status === 403 || res.status === 404 || res.status === 405 || !isJsonResponse(res)) {
       throw new ApiError(501, STATIC_HOST_UPLOAD_MSG, 'STATIC_HOST_NO_STORAGE');
     }
     const payload = await res.json().catch(() => ({}));
@@ -264,10 +223,6 @@ export async function uploadAttachmentFile(file: File): Promise<{
 export async function fetchAttachmentObjectUrl(attachmentId: string): Promise<{ url: string; blob: Blob }> {
   const headers = new Headers();
   headers.set('X-Requested-With', 'XMLHttpRequest');
-  const token = await getFirebaseIdToken();
-  if (token) {
-    headers.set('Authorization', `Bearer ${token}`);
-  }
   const res = await fetch(`/api/attachments/${encodeURIComponent(attachmentId)}/content`, {
     method: 'GET',
     headers,
@@ -275,7 +230,7 @@ export async function fetchAttachmentObjectUrl(attachmentId: string): Promise<{ 
     cache: 'no-store',
   });
   if (!res.ok) {
-    if (res.status === 404 || res.status === 405 || !isJsonResponse(res)) {
+    if (res.status === 401 || res.status === 403 || res.status === 404 || res.status === 405 || !isJsonResponse(res)) {
       throw new ApiError(501, STATIC_HOST_VIEW_MSG, 'STATIC_HOST_NO_STORAGE');
     }
     const payload = await res.json().catch(() => ({}));

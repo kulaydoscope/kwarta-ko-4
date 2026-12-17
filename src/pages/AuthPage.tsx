@@ -1,46 +1,23 @@
-import { useEffect, useState } from 'react';
-import { ArrowLeft, Cloud, Lock, RefreshCw } from 'lucide-react';
+import React, { useEffect, useId, useState } from 'react';
+import { ArrowLeft, ArrowRight, Cloud, RefreshCw, ShieldAlert } from 'lucide-react';
 import { useAuthData } from '../context/AuthDataContext.tsx';
 import type { AppRoute } from '../shared/types.ts';
+import { MAX_WORKSPACE_NAME_LEN, validateWorkspaceName } from '../shared/workspace.ts';
 import { BrandMark } from '../components/ui/BrandMark.tsx';
-import { Button, FormError, Surface } from '../components/ui/Primitives.tsx';
+import { Button, Field, FormError, Input, Surface } from '../components/ui/Primitives.tsx';
 
 const HERO_LIGHT = '/src/assets/images/hero_contour_light_1797485732179.jpg';
 const HERO_DARK = '/src/assets/images/hero_contour_dark_1797485734537.jpg';
 
-function GoogleGlyph() {
-  return (
-    <svg viewBox="0 0 24 24" className="h-4.5 w-4.5 shrink-0" aria-hidden="true">
-      <path
-        fill="#4285F4"
-        d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-      />
-      <path
-        fill="#34A853"
-        d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-      />
-      <path
-        fill="#FBBC05"
-        d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
-      />
-      <path
-        fill="#EA4335"
-        d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
-      />
-    </svg>
-  );
-}
-
 export function AuthPage({
-  search,
   onNavigate,
 }: {
-  search: string;
   onNavigate: (route: AppRoute, opts?: { replace?: boolean }) => void;
 }) {
-  const { user, loginWithGoogle } = useAuthData();
-  const isRegister = new URLSearchParams(search).get('mode') === 'register';
-  const [googleLoading, setGoogleLoading] = useState(false);
+  const { user, openByName } = useAuthData();
+  const inputId = useId();
+  const [name, setName] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -49,31 +26,25 @@ export function AuthPage({
     }
   }, [onNavigate, user]);
 
-  const handleGoogle = async () => {
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submitting) return;
     setError(null);
-    setGoogleLoading(true);
+
+    const checked = validateWorkspaceName(name);
+    if (!checked.ok) {
+      setError(checked.error);
+      return;
+    }
+
+    setSubmitting(true);
     try {
-      await loginWithGoogle();
+      await openByName(checked.workspaceName);
       onNavigate('/dashboard', { replace: true });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Google sign-in could not be completed.';
-      if (msg.includes('auth/popup-closed-by-user')) {
-        setError('Sign-in popup was closed before finishing.');
-      } else if (msg.includes('auth/cancelled-popup-request')) {
-        setError(null);
-      } else if (msg.includes('auth/popup-blocked')) {
-        setError('Your browser blocked the sign-in popup. Allow popups for this site and try again.');
-      } else if (msg.includes('auth/unauthorized-domain')) {
-        setError(
-          'This domain is not yet authorized for Firebase Google Sign-In. Add it in Firebase Console → Authentication → Settings → Authorized domains.',
-        );
-      } else if (msg.includes('auth/network-request-failed')) {
-        setError('Network error while contacting Google Sign-In. Check your connection and try again.');
-      } else {
-        setError(msg);
-      }
+      setError(err instanceof Error ? err.message : 'Could not open your ledger. Check your connection and try again.');
     } finally {
-      setGoogleLoading(false);
+      setSubmitting(false);
     }
   };
 
@@ -104,47 +75,49 @@ export function AuthPage({
         </div>
 
         <Surface padding="lg" className="shadow-xl shadow-black/[0.04] dark:shadow-black/30">
-          <h1 className="text-2xl font-semibold tracking-tight">
-            {isRegister ? 'Create your workspace' : 'Sign in to KwartaKo'}
-          </h1>
+          <h1 className="text-2xl font-semibold tracking-tight">Open your KwartaKo ledger</h1>
           <p className="mt-1.5 text-sm leading-relaxed text-[#5C6660] dark:text-[#9DA6A1]">
-            {isRegister
-              ? 'Continue with Google to set up your private ledger and default categories automatically.'
-              : 'Continue with Google to access your synced accounts, ledger, budgets, and deliveries.'}
+            Enter your name to start a new ledger or open your existing one from another device. No password required.
           </p>
 
-          <div className="mt-6 space-y-4">
+          <form onSubmit={(e) => void handleSubmit(e)} noValidate className="mt-6 space-y-4">
             <FormError message={error} />
 
-            <Button
-              variant="secondary"
-              fullWidth
-              size="lg"
-              loading={googleLoading}
-              onClick={() => void handleGoogle()}
-              className="border-[#D5CFC2] bg-white text-[#161A18] shadow-sm hover:bg-[#FAF9F5] dark:border-[#363E39] dark:bg-[#232825] dark:text-[#F2F0EA] dark:hover:bg-[#2A302C]"
-            >
-              <GoogleGlyph />
-              Continue with Google
-            </Button>
+            <Field label="Your name" htmlFor={inputId} required>
+              <Input
+                id={inputId}
+                type="text"
+                autoComplete="name"
+                autoFocus
+                maxLength={MAX_WORKSPACE_NAME_LEN}
+                placeholder="e.g. Nicole De Veyra"
+                value={name}
+                disabled={submitting}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  if (error) setError(null);
+                }}
+              />
+            </Field>
 
-            <p className="text-center text-xs leading-relaxed text-[#6B7570] dark:text-[#8B948F]">
-              Google handles account creation, sign-in, and password recovery. First-time sign-in creates your private KwartaKo workspace automatically.
-            </p>
-          </div>
+            <Button type="submit" fullWidth size="lg" loading={submitting}>
+              Continue
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Button>
+          </form>
 
           <ul className="mt-6 space-y-3 border-t border-[#ECE8DE] pt-5 text-xs text-[#4F5954] dark:border-[#29302C] dark:text-[#A5AEA9]">
             <li className="flex items-start gap-2.5">
               <Cloud className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#0F6A4B] dark:text-[#3ECF9B]" aria-hidden="true" />
-              <span>Stored in Firebase Cloud Firestore — never relying on browser-only storage.</span>
+              <span>Saved in Firebase Cloud Firestore — your records stay safe even if you clear browser cache.</span>
             </li>
             <li className="flex items-start gap-2.5">
               <RefreshCw className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#0F6A4B] dark:text-[#3ECF9B]" aria-hidden="true" />
-              <span>Real-time cross-device sync whenever you sign into the same Google account.</span>
+              <span>Enter the same name on any other phone, tablet, or computer to sync in real time. Upper/lowercase and extra spaces don&apos;t matter.</span>
             </li>
             <li className="flex items-start gap-2.5">
-              <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#0F6A4B] dark:text-[#3ECF9B]" aria-hidden="true" />
-              <span>Strictly scoped per authenticated account with default-deny Firestore security rules.</span>
+              <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#0F6A4B] dark:text-[#3ECF9B]" aria-hidden="true" />
+              <span>Pick a unique name or nickname. Anyone who opens this link and enters the exact same name can view and edit this ledger.</span>
             </li>
           </ul>
         </Surface>

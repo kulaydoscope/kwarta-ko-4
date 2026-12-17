@@ -52,9 +52,10 @@ export type SyncStatus = 'idle' | 'syncing' | 'synced' | 'offline' | 'error';
 export interface UserProfile {
   id: string;
   email: string;
+  workspaceName?: string;
   displayName: string;
   photoUrl: string | null;
-  authProvider: 'google' | 'password';
+  authProvider: 'google' | 'password' | 'name';
   currencyCode: CurrencyCode;
   dateFormat: DateFormatPattern;
   theme: ThemePreference;
