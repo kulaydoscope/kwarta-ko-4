@@ -54,12 +54,12 @@ const FEATURES = [
   },
   {
     title: 'Private receipt and document storage',
-    body: 'Attach PNG, JPEG, WebP images or PDFs up to 5 MB to transactions and deliveries. Files are stored separately from transaction rows and served only to your signed-in account.',
+    body: 'Attach PNG, JPEG, WebP images or PDFs up to 5 MB to transactions and deliveries when running on the hosted server or configured object storage. Files stay outside Firestore documents.',
     span: 'lg:col-span-1',
   },
   {
     title: 'Persistent cross-device sync',
-    body: 'Every record lives in a PostgreSQL database tied to your account — not browser-only storage — so refreshing, clearing cache, or switching devices keeps your history intact.',
+    body: 'Every record lives in Firebase Cloud Firestore tied to your account — not browser-only storage — so refreshing, clearing cache, or switching devices keeps your history synced in real time.',
     span: 'lg:col-span-1',
   },
   {
@@ -73,7 +73,7 @@ const STEPS = [
   {
     num: '01.',
     title: 'Create your account',
-    body: 'Sign in with Google or register using your email and password. Default income and expense categories are prepared automatically.',
+    body: 'Sign in with Google. Default income and expense categories are prepared automatically in your private workspace.',
   },
   {
     num: '02.',
@@ -283,7 +283,7 @@ export function LandingPage({
               Built for accurate day-to-day personal finance.
             </h2>
             <p className="mt-3 text-base leading-relaxed text-[#4F5954] dark:text-[#AEB6B1]">
-              Twelve focused modules built on one normalized database so totals match across your dashboard, accounts, budgets, and reports.
+              Twelve focused modules built on one structured cloud database so totals match across your dashboard, accounts, budgets, and reports.
             </p>
           </div>
 
@@ -348,7 +348,7 @@ export function LandingPage({
               Clear separation between what is paid and what is planned.
             </h2>
             <p className="mt-4 text-base leading-relaxed text-[#4B5550] dark:text-[#B0B8B3]">
-              KwartaKo stores every amount as exact integer centavos inside PostgreSQL, keeps every user&apos;s data strictly isolated behind authenticated server checks, and never treats browser cache as your primary database.
+              KwartaKo stores every amount as exact integer centavos inside Firebase Cloud Firestore, keeps every user&apos;s data strictly isolated behind authenticated security rules, and never treats browser cache as your primary database.
             </p>
             <p className="mt-3 text-sm leading-relaxed text-[#58625D] dark:text-[#9DA6A1]">
               Shopee and TikTok Shop deliveries are tracked manually without connecting to unauthorized third-party scrapers, so order status updates stay completely under your control. You can also install KwartaKo directly from Chrome, Edge, or Safari as a Progressive Web App on Windows, Android, and iOS.

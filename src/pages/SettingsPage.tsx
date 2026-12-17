@@ -2,7 +2,8 @@ import React, { useEffect, useId, useState } from 'react';
 import { Archive, ArchiveRestore, Download, LogOut, Pencil, Plus, Shield, Trash2 } from 'lucide-react';
 import { useAuthData } from '../context/AuthDataContext.tsx';
 import { useToast } from '../context/ToastContext.tsx';
-import { ApiError, apiRequest, triggerBlobDownload } from '../lib/api.ts';
+import { ApiError, triggerBlobDownload } from '../lib/api.ts';
+import { listAuditLogs, type AuditLogRow } from '../lib/firestore-store.ts';
 import { buildSafeCsv, centavosToInputString, getTodayDateString } from '../shared/finance.ts';
 import {
   CATEGORY_COLOR_SWATCHES,
@@ -30,13 +31,6 @@ import {
   Surface,
 } from '../components/ui/Primitives.tsx';
 
-interface AuditLogRow {
-  id: string;
-  action: string;
-  entityType: string;
-  createdAt: string;
-}
-
 export function SettingsPage({ onNavigate }: { onNavigate: (route: AppRoute) => void }) {
   const {
     user,
@@ -44,9 +38,7 @@ export function SettingsPage({ onNavigate }: { onNavigate: (route: AppRoute) => 
     theme,
     setThemePreference,
     updateProfile,
-    changePassword,
     logout,
-    logoutAllSessions,
     createCategory,
     updateCategory,
     deleteCategory,
@@ -78,11 +70,6 @@ export function SettingsPage({ onNavigate }: { onNavigate: (route: AppRoute) => 
   const [deleteCatLoading, setDeleteCatLoading] = useState(false);
 
   // Security
-  const [currentPassword, setCurrentPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [savingPassword, setSavingPassword] = useState(false);
-  const [passwordError, setPasswordError] = useState<string | null>(null);
   const [logs, setLogs] = useState<AuditLogRow[] | null>(null);
   const [logsLoading, setLogsLoading] = useState(false);
 
@@ -206,40 +193,11 @@ export function SettingsPage({ onNavigate }: { onNavigate: (route: AppRoute) => 
     }
   };
 
-  const handleChangePassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setPasswordError(null);
-    if (!currentPassword) {
-      setPasswordError('Enter your current password.');
-      return;
-    }
-    if (newPassword.length < 10) {
-      setPasswordError('New password must be at least 10 characters long.');
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      setPasswordError('New passwords do not match.');
-      return;
-    }
-    setSavingPassword(true);
-    try {
-      await changePassword(currentPassword, newPassword);
-      setCurrentPassword('');
-      setNewPassword('');
-      setConfirmPassword('');
-      pushToast('success', 'Password updated and other sessions revoked.');
-    } catch (err) {
-      setPasswordError(err instanceof Error ? err.message : 'Unable to update password.');
-    } finally {
-      setSavingPassword(false);
-    }
-  };
-
   const loadAuditLogs = async () => {
     setLogsLoading(true);
     try {
-      const res = await apiRequest<{ logs: AuditLogRow[] }>('/api/auth/audit-logs', { method: 'GET' });
-      setLogs(res.logs);
+      const rows = await listAuditLogs(user.id);
+      setLogs(rows);
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Unable to load activity log.');
     } finally {
@@ -317,15 +275,6 @@ export function SettingsPage({ onNavigate }: { onNavigate: (route: AppRoute) => 
     onNavigate('/');
   };
 
-  const handleSignOutAll = async () => {
-    try {
-      await logoutAllSessions();
-      onNavigate('/');
-    } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : 'Unable to revoke sessions.');
-    }
-  };
-
   const visibleCategories = data.categories
     .filter((c) => c.kind === catKindTab)
     .sort((a, b) => Number(a.isArchived) - Number(b.isArchived) || a.name.localeCompare(b.name));
@@ -345,7 +294,7 @@ export function SettingsPage({ onNavigate }: { onNavigate: (route: AppRoute) => 
       <Surface padding="md">
         <h2 className="text-base font-semibold text-[#161A18] dark:text-[#F2F0EA]">Profile &amp; preferences</h2>
         <p className="mt-0.5 text-xs text-[#6B7570] dark:text-[#8B948F]">
-          Signed in with {user.authProvider === 'google' ? 'Google' : 'email and password'} · synced across devices.
+          Signed in with Google · synced in real time via Firebase Cloud Firestore.
         </p>
 
         <form onSubmit={(e) => void handleSaveProfile(e)} className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -503,7 +452,7 @@ export function SettingsPage({ onNavigate }: { onNavigate: (route: AppRoute) => 
             KwartaKo is an installable Progressive Web App (PWA) for Windows, Android, and iOS home screens. It is not a native Apple App Store or Google Play binary.
           </p>
           <p className="text-xs leading-relaxed text-[#6B7570] dark:text-[#8B948F]">
-            Only the app shell is cached for offline loading; all private financial records stay in your PostgreSQL database and require an active connection to sync.
+            Only the app shell is cached for offline loading; all private financial records are stored in Firebase Cloud Firestore and require an active connection to sync.
           </p>
           <div className="pt-1">
             <PWAInstallButton variant="primary" showAlwaysGuide />
@@ -539,55 +488,14 @@ export function SettingsPage({ onNavigate }: { onNavigate: (route: AppRoute) => 
           <h2 className="text-base font-semibold text-[#161A18] dark:text-[#F2F0EA]">Security &amp; sessions</h2>
         </div>
 
-        {user.authProvider === 'password' ? (
-          <form onSubmit={(e) => void handleChangePassword(e)} className="max-w-lg space-y-3.5">
-            <FormError message={passwordError} />
-            <Field label="Current password" htmlFor={`${baseId}-curpw`} required>
-              <Input
-                id={`${baseId}-curpw`}
-                type="password"
-                autoComplete="current-password"
-                value={currentPassword}
-                onChange={(e) => setCurrentPassword(e.target.value)}
-              />
-            </Field>
-            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-              <Field label="New password" htmlFor={`${baseId}-newpw`} required hint="At least 10 characters.">
-                <Input
-                  id={`${baseId}-newpw`}
-                  type="password"
-                  autoComplete="new-password"
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                />
-              </Field>
-              <Field label="Confirm new password" htmlFor={`${baseId}-confpw`} required>
-                <Input
-                  id={`${baseId}-confpw`}
-                  type="password"
-                  autoComplete="new-password"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                />
-              </Field>
-            </div>
-            <Button type="submit" variant="secondary" loading={savingPassword}>
-              Update password
-            </Button>
-          </form>
-        ) : (
-          <p className="text-sm text-[#5C6660] dark:text-[#9DA6A1]">
-            Your sign-in credentials are managed by Google. Manage your password and 2-step verification in your Google Account settings.
-          </p>
-        )}
+        <p className="text-sm leading-relaxed text-[#5C6660] dark:text-[#9DA6A1]">
+          Your sign-in credentials are managed by Google via Firebase Authentication. Manage your password, 2-step verification, and revoke access on other devices from your Google Account security settings.
+        </p>
 
         <div className="flex flex-wrap items-center gap-2.5 border-t border-[#ECE8DE] pt-4 dark:border-[#29302C]">
           <Button variant="secondary" size="sm" onClick={() => void handleSignOut()}>
             <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
             Sign out
-          </Button>
-          <Button variant="ghost" size="sm" onClick={() => void handleSignOutAll()}>
-            Sign out all devices
           </Button>
           <Button variant="ghost" size="sm" loading={logsLoading} onClick={() => void loadAuditLogs()}>
             {logs ? 'Refresh activity log' : 'View recent activity'}

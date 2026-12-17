@@ -1,7 +1,71 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged } from 'firebase/auth';
-import { ApiError, apiRequest, createIdempotencyKey } from '../lib/api.ts';
-import { firebaseAuth, signInWithGooglePopup, signOutFirebase } from '../lib/firebase.ts';
+import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
+import { doc, onSnapshot } from 'firebase/firestore';
+import { ApiError, clearAttachmentMetaCache } from '../lib/api.ts';
+import {
+  db,
+  firebaseAuth,
+  handleFirestoreError,
+  isFirestoreOfflineError,
+  isFirestoreQuotaError,
+  OperationType,
+  parseFirestoreErrorInfo,
+  signInWithGooglePopup,
+  signOutFirebase,
+} from '../lib/firebase.ts';
+import {
+  createAccountDoc,
+  createBudgetDoc,
+  createCategoryDoc,
+  createDeliveryDoc,
+  createLoanDoc,
+  createRepaymentDoc,
+  createTransactionDoc,
+  createTransferDoc,
+  createUpcomingDoc,
+  deleteAccountDoc,
+  deleteBudgetDoc,
+  deleteCategoryDoc,
+  deleteDeliveryDoc,
+  deleteLoanDoc,
+  deleteRepaymentDoc,
+  deleteTransactionDoc,
+  deleteTransferDoc,
+  deleteUpcomingDoc,
+  ensureUserWorkspace,
+  fetchAllWorkspaceData,
+  mapAccount,
+  mapBudget,
+  mapCategory,
+  mapDelivery,
+  mapLoan,
+  mapLoanRepayment,
+  mapTransaction,
+  mapTransfer,
+  mapUpcoming,
+  mapUserProfile,
+  markUpcomingPaidDoc,
+  scopedCollectionQuery,
+  sortAccounts,
+  sortBudgets,
+  sortCategories,
+  sortDeliveries,
+  sortLoanRepayments,
+  sortLoans,
+  sortTransactions,
+  sortTransfers,
+  sortUpcoming,
+  updateAccountDoc,
+  updateBudgetDoc,
+  updateCategoryDoc,
+  updateDeliveryDoc,
+  updateLoanDoc,
+  updateRepaymentDoc,
+  updateTransactionDoc,
+  updateTransferDoc,
+  updateUpcomingDoc,
+  updateUserProfile,
+} from '../lib/firestore-store.ts';
 import { useOnlineStatus } from '../hooks/usePWAInstall.ts';
 import { useToast } from './ToastContext.tsx';
 import type {
@@ -45,6 +109,37 @@ function getInitialTheme(): ThemePreference {
   return 'system';
 }
 
+function toUserFacingError(err: unknown): Error {
+  if (err instanceof ApiError) return err;
+  const raw = err instanceof Error ? err.message : String(err);
+  const info = parseFirestoreErrorInfo(raw);
+  const inner = info ? info.error : raw;
+  if (isFirestoreQuotaError(inner)) {
+    return new ApiError(
+      429,
+      'Daily free-tier Firestore quota reached. Quota resets at midnight Pacific time.',
+      'QUOTA_EXCEEDED',
+    );
+  }
+  if (inner.toLowerCase().includes('permission') || inner.toLowerCase().includes('insufficient')) {
+    return new ApiError(
+      403,
+      'Permission denied by Firestore security rules. Refresh or check your account session.',
+      'PERMISSION_DENIED',
+    );
+  }
+  if (isFirestoreOfflineError(inner) || !navigator.onLine) {
+    return new ApiError(
+      0,
+      'You appear to be offline. Check your connection and try again.',
+      'NETWORK_ERROR',
+      undefined,
+      true,
+    );
+  }
+  return err instanceof Error ? new Error(inner) : new Error('Unable to save changes. Please retry.');
+}
+
 interface AuthDataContextValue {
   authReady: boolean;
   user: UserProfile | null;
@@ -60,22 +155,18 @@ interface AuthDataContextValue {
 
   // Auth actions
   loginWithGoogle: () => Promise<void>;
-  registerWithEmail: (input: { displayName: string; email: string; password: string }) => Promise<void>;
-  loginWithEmail: (input: { email: string; password: string }) => Promise<void>;
   logout: () => Promise<void>;
-  logoutAllSessions: () => Promise<void>;
   updateProfile: (input: {
     displayName?: string;
     currencyCode?: CurrencyCode;
     dateFormat?: DateFormatPattern;
     theme?: ThemePreference;
   }) => Promise<void>;
-  changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
 
   // Sync
   refreshAll: (opts?: { silent?: boolean }) => Promise<void>;
 
-  // Entities — all resolve only after remote PostgreSQL confirms persistence
+  // Entities — backed by Firebase Cloud Firestore with real-time cross-device sync
   createAccount: (input: Omit<Account, 'id' | 'isArchived' | 'version' | 'createdAt' | 'updatedAt'>, key?: string) => Promise<Account>;
   updateAccount: (id: string, input: Partial<Account> & { expectedVersion?: number }) => Promise<Account>;
   deleteAccount: (id: string, archive?: boolean) => Promise<void>;
@@ -170,26 +261,50 @@ interface AuthDataContextValue {
 
 const AuthDataContext = createContext<AuthDataContextValue | null>(null);
 
+const REQUIRED_SLICES = [
+  'user',
+  'accounts',
+  'categories',
+  'transactions',
+  'transfers',
+  'upcomingExpenses',
+  'budgets',
+  'loans',
+  'loanRepayments',
+  'deliveries',
+] as const;
+
 export function AuthDataProvider({ children }: { children: React.ReactNode }) {
   const { pushToast } = useToast();
   const isOnline = useOnlineStatus();
 
   const [authReady, setAuthReady] = useState(false);
+  const [workspaceUid, setWorkspaceUid] = useState<string | null>(null);
+  const [workspaceEmail, setWorkspaceEmail] = useState<string>('');
   const [user, setUser] = useState<UserProfile | null>(null);
   const [data, setData] = useState<BootstrapData | null>(null);
   const [loadingData, setLoadingData] = useState(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
   const [syncError, setSyncError] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [fatalError, setFatalError] = useState<Error | null>(null);
   const [theme, setTheme] = useState<ThemePreference>(getInitialTheme);
   const [resolvedDark, setResolvedDark] = useState(() =>
     typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : false,
   );
 
-  const syncVersionRef = useRef<number>(0);
-  const activeUserIdRef = useRef<string | null>(null);
-  const authProviderRef = useRef<'google' | 'password' | null>(null);
-  const isFetchingRef = useRef<boolean>(false);
+  const dataRef = useRef<BootstrapData | null>(null);
+  const userRef = useRef<UserProfile | null>(null);
+  const activeUidRef = useRef<string | null>(null);
+  const initPromiseRef = useRef<{ uid: string; promise: Promise<UserProfile> } | null>(null);
+  const appliedThemeForUidRef = useRef<string | null>(null);
+
+  dataRef.current = data;
+  userRef.current = user;
+
+  if (fatalError) {
+    throw fatalError;
+  }
 
   // Sync theme to DOM and listen to OS theme changes when set to 'system'
   useEffect(() => {
@@ -205,291 +320,363 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
   }, [theme]);
 
   useEffect(() => {
-    if (!isOnline && user) {
-      setSyncStatus('offline');
-    }
-  }, [isOnline, user]);
+    if (!user) return;
+    setSyncStatus(isOnline ? (data ? 'synced' : 'syncing') : 'offline');
+  }, [data, isOnline, user]);
 
   const clearSessionState = useCallback(() => {
-    activeUserIdRef.current = null;
-    authProviderRef.current = null;
-    syncVersionRef.current = 0;
+    activeUidRef.current = null;
+    initPromiseRef.current = null;
+    appliedThemeForUidRef.current = null;
+    dataRef.current = null;
+    userRef.current = null;
+    clearAttachmentMetaCache();
+    setWorkspaceUid(null);
+    setWorkspaceEmail('');
     setUser(null);
     setData(null);
+    setLoadingData(false);
     setSyncStatus('idle');
     setSyncError(null);
     setLastSyncedAt(null);
+    setFatalError(null);
   }, []);
 
-  const loadBootstrap = useCallback(
-    async (opts?: { silent?: boolean; clearOnUnauthorized?: boolean }) => {
-      if (isFetchingRef.current) return;
-      isFetchingRef.current = true;
-      if (!opts?.silent && !data) {
-        setLoadingData(true);
+  const ensureWorkspaceOnce = useCallback((fbUser: FirebaseUser): Promise<UserProfile> => {
+    if (initPromiseRef.current && initPromiseRef.current.uid === fbUser.uid) {
+      return initPromiseRef.current.promise;
+    }
+    const promise = ensureUserWorkspace(fbUser).catch((err) => {
+      if (initPromiseRef.current?.uid === fbUser.uid) {
+        initPromiseRef.current = null;
       }
-      setSyncStatus(navigator.onLine ? 'syncing' : 'offline');
-      setSyncError(null);
+      throw err;
+    });
+    initPromiseRef.current = { uid: fbUser.uid, promise };
+    return promise;
+  }, []);
 
-      try {
-        const snapshot = await apiRequest<BootstrapData>('/api/bootstrap', { method: 'GET' });
-        // Always prevent cross-user state leakage
-        activeUserIdRef.current = snapshot.user.id;
-        authProviderRef.current = snapshot.user.authProvider;
-        syncVersionRef.current = snapshot.syncVersion;
-        setUser(snapshot.user);
-        setData(snapshot);
-        setTheme(snapshot.user.theme);
-        setSyncStatus('synced');
-        setLastSyncedAt(new Date().toISOString());
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 401) {
-          if (opts?.clearOnUnauthorized !== false) {
-            clearSessionState();
-          }
-          return;
-        }
-        // CRITICAL: Never wipe existing records on transient network/DB errors!
-        const msg = err instanceof Error ? err.message : 'Unable to sync with the database.';
-        setSyncStatus(navigator.onLine ? 'error' : 'offline');
-        setSyncError(msg);
-        if (!opts?.silent) {
-          pushToast('error', msg);
-        }
-      } finally {
-        isFetchingRef.current = false;
-        setLoadingData(false);
-      }
-    },
-    [clearSessionState, data, pushToast],
-  );
-
-  // Initial auth bootstrap (waits for Firebase Auth persistence, then checks backend session/token)
+  // Auth readiness gate — listens strictly to Firebase Auth state changes.
   useEffect(() => {
     let mounted = true;
 
-    const init = async () => {
-      await firebaseAuth.authStateReady();
-      if (!mounted) return;
-      try {
-        const snapshot = await apiRequest<BootstrapData>('/api/bootstrap', { method: 'GET' });
-        if (!mounted) return;
-        activeUserIdRef.current = snapshot.user.id;
-        authProviderRef.current = snapshot.user.authProvider;
-        syncVersionRef.current = snapshot.syncVersion;
-        setUser(snapshot.user);
-        setData(snapshot);
-        setTheme(snapshot.user.theme);
-        setSyncStatus('synced');
-        setLastSyncedAt(new Date().toISOString());
-      } catch (err) {
-        if (!mounted) return;
-        if (err instanceof ApiError && err.status === 401) {
-          clearSessionState();
-        } else if (err instanceof ApiError && err.status === 409) {
-          await signOutFirebase();
-          clearSessionState();
-          pushToast('error', err.message);
-        } else {
-          setSyncStatus(navigator.onLine ? 'error' : 'offline');
-          setSyncError(err instanceof Error ? err.message : 'Unable to reach server.');
-        }
-      } finally {
-        if (mounted) setAuthReady(true);
-      }
-    };
-
-    void init();
-
     const unsubscribe = onAuthStateChanged(firebaseAuth, (fbUser) => {
-      // If a Google-authenticated user signs out in another tab, clear state immediately.
-      if (!fbUser && authProviderRef.current === 'google') {
+      if (!mounted) return;
+
+      if (!fbUser) {
+        clearSessionState();
+        setAuthReady(true);
+        return;
+      }
+
+      if (!fbUser.emailVerified) {
+        void signOutFirebase().catch(() => {});
+        clearSessionState();
+        setAuthReady(true);
+        pushToast('error', 'Please sign in with a Google account that has a verified email address.');
+        return;
+      }
+
+      const uid = fbUser.uid;
+      const email = (fbUser.email ?? '').trim();
+
+      // Switch cleanly when changing accounts.
+      if (activeUidRef.current && activeUidRef.current !== uid) {
         clearSessionState();
       }
+
+      activeUidRef.current = uid;
+      setLoadingData(true);
+      setSyncStatus(navigator.onLine ? 'syncing' : 'offline');
+      setSyncError(null);
+
+      void ensureWorkspaceOnce(fbUser)
+        .then((profile) => {
+          if (!mounted || activeUidRef.current !== uid) return;
+          setUser(profile);
+          if (appliedThemeForUidRef.current !== uid) {
+            appliedThemeForUidRef.current = uid;
+            setTheme(profile.theme);
+          }
+          setWorkspaceEmail(email);
+          setWorkspaceUid(uid);
+        })
+        .catch((err) => {
+          if (!mounted || activeUidRef.current !== uid) return;
+          const raw = err instanceof Error ? err.message : String(err);
+          const info = parseFirestoreErrorInfo(raw);
+          if (info && (isFirestoreQuotaError(info.error) || info.error.toLowerCase().includes('permission'))) {
+            setFatalError(err instanceof Error ? err : new Error(raw));
+            return;
+          }
+          const friendly = toUserFacingError(err);
+          setSyncStatus(navigator.onLine ? 'error' : 'offline');
+          setSyncError(friendly.message);
+          setLoadingData(false);
+          pushToast('error', friendly.message);
+        })
+        .finally(() => {
+          if (mounted) setAuthReady(true);
+        });
     });
 
     return () => {
       mounted = false;
       unsubscribe();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [clearSessionState, ensureWorkspaceOnce, pushToast]);
 
-  // Lightweight cross-device sync check (1-integer syncVersion comparison)
-  const checkForUpdates = useCallback(async () => {
-    if (!activeUserIdRef.current || !navigator.onLine || document.visibilityState === 'hidden') return;
-    try {
-      const status = await apiRequest<{ syncVersion: number }>('/api/sync/status', { method: 'GET' });
-      if (status.syncVersion > syncVersionRef.current) {
-        await loadBootstrap({ silent: true });
-      } else {
-        setSyncStatus('synced');
-      }
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
-        clearSessionState();
-      } else {
-        setSyncStatus(navigator.onLine ? 'error' : 'offline');
-      }
-    }
-  }, [clearSessionState, loadBootstrap]);
-
-  // Real-time SSE (for cookie sessions) + visibility-gated version checks + focus/online sync
+  // Real-time bounded Firestore onSnapshot listeners (strictly gated on auth + workspace setup).
+  // Never writes to Firestore inside any snapshot callback.
   useEffect(() => {
-    if (!user) return;
+    if (!authReady || !workspaceUid) return;
 
-    let es: EventSource | null = null;
-    if (user.authProvider === 'password' && typeof EventSource !== 'undefined') {
-      try {
-        es = new EventSource('/api/sync/events');
-        es.addEventListener('sync', (event) => {
-          try {
-            const payload = JSON.parse((event as MessageEvent).data) as { syncVersion?: number };
-            if (typeof payload.syncVersion === 'number' && payload.syncVersion > syncVersionRef.current) {
-              void loadBootstrap({ silent: true });
-            }
-          } catch {
-            // Ignore malformed keepalive.
-          }
-        });
-      } catch {
-        es = null;
-      }
-    }
+    const uid = workspaceUid;
+    const email = workspaceEmail;
+    let active = true;
+    const ready = new Set<string>();
 
-    const interval = window.setInterval(() => {
-      if (document.visibilityState === 'visible' && navigator.onLine) {
-        void checkForUpdates();
-      }
-    }, 25000);
-
-    const onFocus = () => void checkForUpdates();
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') void checkForUpdates();
+    const draft: BootstrapData = {
+      user: userRef.current ?? {
+        id: uid,
+        email,
+        displayName: email.split('@')[0] || 'KwartaKo User',
+        photoUrl: null,
+        authProvider: 'google',
+        currencyCode: 'PHP',
+        dateFormat: 'MMM d, yyyy',
+        theme: getInitialTheme(),
+        syncVersion: 1,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+      accounts: [],
+      categories: [],
+      transactions: [],
+      transfers: [],
+      upcomingExpenses: [],
+      budgets: [],
+      loans: [],
+      loanRepayments: [],
+      deliveries: [],
+      syncVersion: 1,
+      serverTime: new Date().toISOString(),
     };
-    const onOnline = () => void checkForUpdates();
 
-    window.addEventListener('focus', onFocus);
-    document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('online', onOnline);
+    const flush = (sliceKey: (typeof REQUIRED_SLICES)[number]) => {
+      if (!active) return;
+      ready.add(sliceKey);
+      if (ready.size < REQUIRED_SLICES.length) return;
+      const now = new Date().toISOString();
+      const snapshot: BootstrapData = {
+        ...draft,
+        syncVersion: draft.user.syncVersion,
+        serverTime: now,
+      };
+      setUser(draft.user);
+      setData(snapshot);
+      setLoadingData(false);
+      setSyncStatus(navigator.onLine ? 'synced' : 'offline');
+      setSyncError(null);
+      setLastSyncedAt(now);
+    };
+
+    const onListenerError = (op: OperationType, path: string) => (error: unknown) => {
+      if (!active) return;
+      if (isFirestoreOfflineError(error) || !navigator.onLine) {
+        setSyncStatus('offline');
+        setSyncError('You appear to be offline. Waiting to reconnect to Cloud Firestore.');
+        setLoadingData(false);
+        return;
+      }
+      try {
+        handleFirestoreError(error, op, path);
+      } catch (wrapped) {
+        setFatalError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    };
+
+    const unsubs = [
+      onSnapshot(
+        doc(db, 'users', uid),
+        (snap) => {
+          if (!snap.exists()) return;
+          draft.user = mapUserProfile(uid, snap.data(), email);
+          flush('user');
+        },
+        onListenerError(OperationType.GET, `users/${uid}`),
+      ),
+      onSnapshot(
+        scopedCollectionQuery(uid, 'accounts'),
+        (snap) => {
+          draft.accounts = sortAccounts(snap.docs.map((d) => mapAccount(d.id, d.data())));
+          flush('accounts');
+        },
+        onListenerError(OperationType.LIST, `users/${uid}/accounts`),
+      ),
+      onSnapshot(
+        scopedCollectionQuery(uid, 'categories'),
+        (snap) => {
+          draft.categories = sortCategories(snap.docs.map((d) => mapCategory(d.id, d.data())));
+          flush('categories');
+        },
+        onListenerError(OperationType.LIST, `users/${uid}/categories`),
+      ),
+      onSnapshot(
+        scopedCollectionQuery(uid, 'transactions'),
+        (snap) => {
+          draft.transactions = sortTransactions(snap.docs.map((d) => mapTransaction(d.id, d.data())));
+          flush('transactions');
+        },
+        onListenerError(OperationType.LIST, `users/${uid}/transactions`),
+      ),
+      onSnapshot(
+        scopedCollectionQuery(uid, 'transfers'),
+        (snap) => {
+          draft.transfers = sortTransfers(snap.docs.map((d) => mapTransfer(d.id, d.data())));
+          flush('transfers');
+        },
+        onListenerError(OperationType.LIST, `users/${uid}/transfers`),
+      ),
+      onSnapshot(
+        scopedCollectionQuery(uid, 'upcomingExpenses'),
+        (snap) => {
+          draft.upcomingExpenses = sortUpcoming(snap.docs.map((d) => mapUpcoming(d.id, d.data())));
+          flush('upcomingExpenses');
+        },
+        onListenerError(OperationType.LIST, `users/${uid}/upcomingExpenses`),
+      ),
+      onSnapshot(
+        scopedCollectionQuery(uid, 'budgets'),
+        (snap) => {
+          draft.budgets = sortBudgets(snap.docs.map((d) => mapBudget(d.id, d.data())));
+          flush('budgets');
+        },
+        onListenerError(OperationType.LIST, `users/${uid}/budgets`),
+      ),
+      onSnapshot(
+        scopedCollectionQuery(uid, 'loans'),
+        (snap) => {
+          draft.loans = sortLoans(snap.docs.map((d) => mapLoan(d.id, d.data())));
+          flush('loans');
+        },
+        onListenerError(OperationType.LIST, `users/${uid}/loans`),
+      ),
+      onSnapshot(
+        scopedCollectionQuery(uid, 'loanRepayments'),
+        (snap) => {
+          draft.loanRepayments = sortLoanRepayments(snap.docs.map((d) => mapLoanRepayment(d.id, d.data())));
+          flush('loanRepayments');
+        },
+        onListenerError(OperationType.LIST, `users/${uid}/loanRepayments`),
+      ),
+      onSnapshot(
+        scopedCollectionQuery(uid, 'deliveries'),
+        (snap) => {
+          draft.deliveries = sortDeliveries(snap.docs.map((d) => mapDelivery(d.id, d.data())));
+          flush('deliveries');
+        },
+        onListenerError(OperationType.LIST, `users/${uid}/deliveries`),
+      ),
+    ];
 
     return () => {
-      es?.close();
-      window.clearInterval(interval);
-      window.removeEventListener('focus', onFocus);
-      document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('online', onOnline);
+      active = false;
+      for (const unsub of unsubs) unsub();
     };
-  }, [checkForUpdates, loadBootstrap, user]);
+  }, [authReady, workspaceEmail, workspaceUid]);
 
-  // Helper to wrap mutations with conflict handling and sync version updates
+  const requireUid = (): string => {
+    const uid = activeUidRef.current ?? firebaseAuth.currentUser?.uid;
+    if (!uid) throw new ApiError(401, 'Please sign in to continue.', 'UNAUTHORIZED');
+    return uid;
+  };
+
+  const refreshAll = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      const fbUser = firebaseAuth.currentUser;
+      if (!fbUser || !fbUser.emailVerified) return;
+      if (!opts?.silent && !dataRef.current) setLoadingData(true);
+      setSyncStatus(navigator.onLine ? 'syncing' : 'offline');
+      setSyncError(null);
+      try {
+        await ensureWorkspaceOnce(fbUser);
+        const snapshot = await fetchAllWorkspaceData(fbUser.uid, (fbUser.email ?? '').trim());
+        setUser(snapshot.user);
+        setData(snapshot);
+        setWorkspaceEmail(snapshot.user.email);
+        setWorkspaceUid(snapshot.user.id);
+        setSyncStatus('synced');
+        setLastSyncedAt(new Date().toISOString());
+      } catch (err) {
+        const friendly = toUserFacingError(err);
+        setSyncStatus(navigator.onLine ? 'error' : 'offline');
+        setSyncError(friendly.message);
+        if (!opts?.silent) pushToast('error', friendly.message);
+      } finally {
+        setLoadingData(false);
+      }
+    },
+    [ensureWorkspaceOnce, pushToast],
+  );
+
   const runMutation = useCallback(
-    async <T extends { syncVersion?: number }>(fn: () => Promise<T>): Promise<T> => {
+    async <T,>(fn: (uid: string) => Promise<T>): Promise<T> => {
+      const uid = requireUid();
       setSyncStatus('syncing');
       try {
-        const result = await fn();
-        if (typeof result.syncVersion === 'number') {
-          syncVersionRef.current = Math.max(syncVersionRef.current, result.syncVersion);
-        }
+        const result = await fn(uid);
         setSyncStatus('synced');
         setSyncError(null);
         setLastSyncedAt(new Date().toISOString());
         return result;
       } catch (err) {
         if (err instanceof ApiError && err.status === 409 && err.code === 'CONFLICT') {
-          void loadBootstrap({ silent: true });
+          void refreshAll({ silent: true });
           setSyncStatus('synced');
-        } else if (err instanceof ApiError && err.isNetworkError) {
+          throw err;
+        }
+        const friendly = toUserFacingError(err);
+        if (friendly instanceof ApiError && friendly.isNetworkError) {
           setSyncStatus(navigator.onLine ? 'error' : 'offline');
-        } else if (err instanceof ApiError && err.status === 401) {
-          clearSessionState();
+        } else if (friendly instanceof ApiError && friendly.code === 'QUOTA_EXCEEDED') {
+          setSyncStatus('error');
+          setSyncError(friendly.message);
         } else {
           setSyncStatus(navigator.onLine ? 'synced' : 'offline');
         }
-        throw err;
+        throw friendly;
       }
     },
-    [clearSessionState, loadBootstrap],
+    [refreshAll],
   );
 
   // --- Auth actions ---
   const loginWithGoogle = useCallback(async () => {
-    // Clear any stale password session cookie before switching accounts
-    await apiRequest('/api/auth/logout', { method: 'POST', skipAuthHeader: true }).catch(() => {});
-    clearSessionState();
-    await signInWithGooglePopup();
-    const snapshot = await apiRequest<BootstrapData>('/api/bootstrap', { method: 'GET' });
-    activeUserIdRef.current = snapshot.user.id;
-    authProviderRef.current = snapshot.user.authProvider;
-    syncVersionRef.current = snapshot.syncVersion;
-    setUser(snapshot.user);
-    setData(snapshot);
-    setTheme(snapshot.user.theme);
-    setSyncStatus('synced');
-    setLastSyncedAt(new Date().toISOString());
-  }, [clearSessionState]);
-
-  const registerWithEmail = useCallback(
-    async (input: { displayName: string; email: string; password: string }) => {
+    const cred = await signInWithGooglePopup();
+    if (!cred.user.emailVerified) {
       await signOutFirebase().catch(() => {});
-      clearSessionState();
-      await apiRequest('/api/auth/register', { method: 'POST', body: input, skipAuthHeader: true });
-      const snapshot = await apiRequest<BootstrapData>('/api/bootstrap', { method: 'GET', skipAuthHeader: true });
-      activeUserIdRef.current = snapshot.user.id;
-      authProviderRef.current = snapshot.user.authProvider;
-      syncVersionRef.current = snapshot.syncVersion;
-      setUser(snapshot.user);
-      setData(snapshot);
-      setTheme(snapshot.user.theme);
-      setSyncStatus('synced');
-      setLastSyncedAt(new Date().toISOString());
-    },
-    [clearSessionState],
-  );
-
-  const loginWithEmail = useCallback(
-    async (input: { email: string; password: string }) => {
-      await signOutFirebase().catch(() => {});
-      clearSessionState();
-      await apiRequest('/api/auth/login', { method: 'POST', body: input, skipAuthHeader: true });
-      const snapshot = await apiRequest<BootstrapData>('/api/bootstrap', { method: 'GET', skipAuthHeader: true });
-      activeUserIdRef.current = snapshot.user.id;
-      authProviderRef.current = snapshot.user.authProvider;
-      syncVersionRef.current = snapshot.syncVersion;
-      setUser(snapshot.user);
-      setData(snapshot);
-      setTheme(snapshot.user.theme);
-      setSyncStatus('synced');
-      setLastSyncedAt(new Date().toISOString());
-    },
-    [clearSessionState],
-  );
+      throw new ApiError(403, 'Please use a Google account with a verified email address.', 'UNVERIFIED_EMAIL');
+    }
+    activeUidRef.current = cred.user.uid;
+    const profile = await ensureWorkspaceOnce(cred.user);
+    setUser(profile);
+    appliedThemeForUidRef.current = cred.user.uid;
+    setTheme(profile.theme);
+    setWorkspaceEmail((cred.user.email ?? '').trim());
+    setWorkspaceUid(cred.user.uid);
+  }, [ensureWorkspaceOnce]);
 
   const logout = useCallback(async () => {
-    await apiRequest('/api/auth/logout', { method: 'POST', skipAuthHeader: true }).catch(() => {});
     await signOutFirebase().catch(() => {});
     clearSessionState();
   }, [clearSessionState]);
 
-  const logoutAllSessions = useCallback(async () => {
-    await apiRequest('/api/auth/logout-all', { method: 'POST' });
-    await signOutFirebase().catch(() => {});
-    clearSessionState();
-  }, [clearSessionState]);
-
-  const updateProfile = useCallback(
-    async (input: {
-      displayName?: string;
-      currencyCode?: CurrencyCode;
-      dateFormat?: DateFormatPattern;
-      theme?: ThemePreference;
-    }) => {
-      const res = await runMutation(() =>
-        apiRequest<{ user: UserProfile; syncVersion: number }>('/api/auth/profile', {
-          method: 'PATCH',
-          body: input,
-        }),
-      );
+  const updateProfile = useCallback<AuthDataContextValue['updateProfile']>(
+    async (input) => {
+      const current = userRef.current;
+      if (!current) throw new ApiError(401, 'Please sign in to continue.', 'UNAUTHORIZED');
+      const res = await runMutation((uid) => updateUserProfile(uid, current, input));
       setUser(res.user);
       setData((prev) => (prev ? { ...prev, user: res.user, syncVersion: res.syncVersion } : prev));
       if (input.theme) setTheme(input.theme);
@@ -500,7 +687,7 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
   const setThemePreference = useCallback(
     async (pref: ThemePreference) => {
       setTheme(pref);
-      if (user) {
+      if (userRef.current) {
         try {
           await updateProfile({ theme: pref });
         } catch (err) {
@@ -508,42 +695,13 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
         }
       }
     },
-    [pushToast, updateProfile, user],
-  );
-
-  const changePassword = useCallback(async (currentPassword: string, newPassword: string) => {
-    await apiRequest('/api/auth/change-password', {
-      method: 'POST',
-      body: { currentPassword, newPassword },
-    });
-  }, []);
-
-  const refreshAll = useCallback(
-    async (opts?: { silent?: boolean }) => {
-      await loadBootstrap({ silent: opts?.silent });
-    },
-    [loadBootstrap],
+    [pushToast, updateProfile],
   );
 
   // --- Accounts ---
   const createAccount = useCallback<AuthDataContextValue['createAccount']>(
     async (input, key) => {
-      const res = await runMutation(() =>
-        apiRequest<{ account: Account; syncVersion: number }>('/api/accounts', {
-          method: 'POST',
-          body: input,
-          idempotencyKey: key ?? createIdempotencyKey(),
-        }),
-      );
-      setData((prev) =>
-        prev
-          ? {
-              ...prev,
-              accounts: [...prev.accounts.filter((a) => a.id !== res.account.id), res.account],
-              syncVersion: res.syncVersion,
-            }
-          : prev,
-      );
+      const res = await runMutation((uid) => createAccountDoc(uid, input, key));
       return res.account;
     },
     [runMutation],
@@ -551,21 +709,7 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
 
   const updateAccount = useCallback<AuthDataContextValue['updateAccount']>(
     async (id, input) => {
-      const res = await runMutation(() =>
-        apiRequest<{ account: Account; syncVersion: number }>(`/api/accounts/${id}`, {
-          method: 'PATCH',
-          body: input,
-        }),
-      );
-      setData((prev) =>
-        prev
-          ? {
-              ...prev,
-              accounts: prev.accounts.map((a) => (a.id === id ? res.account : a)),
-              syncVersion: res.syncVersion,
-            }
-          : prev,
-      );
+      const res = await runMutation((uid) => updateAccountDoc(uid, id, input));
       return res.account;
     },
     [runMutation],
@@ -573,28 +717,7 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
 
   const deleteAccount = useCallback<AuthDataContextValue['deleteAccount']>(
     async (id, archive) => {
-      const qs = archive ? '?archive=true' : '';
-      const res = await runMutation(() =>
-        apiRequest<{ deleted?: boolean; archived?: boolean; account?: Account; syncVersion: number }>(
-          `/api/accounts/${id}${qs}`,
-          { method: 'DELETE' },
-        ),
-      );
-      setData((prev) => {
-        if (!prev) return prev;
-        if (res.archived && res.account) {
-          return {
-            ...prev,
-            accounts: prev.accounts.map((a) => (a.id === id ? res.account! : a)),
-            syncVersion: res.syncVersion,
-          };
-        }
-        return {
-          ...prev,
-          accounts: prev.accounts.filter((a) => a.id !== id),
-          syncVersion: res.syncVersion,
-        };
-      });
+      await runMutation((uid) => deleteAccountDoc(uid, id, archive, dataRef.current));
     },
     [runMutation],
   );
@@ -602,24 +725,7 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
   // --- Categories ---
   const createCategory = useCallback<AuthDataContextValue['createCategory']>(
     async (input, key) => {
-      const res = await runMutation(() =>
-        apiRequest<{ category: Category; syncVersion: number }>('/api/categories', {
-          method: 'POST',
-          body: input,
-          idempotencyKey: key ?? createIdempotencyKey(),
-        }),
-      );
-      setData((prev) =>
-        prev
-          ? {
-              ...prev,
-              categories: [...prev.categories.filter((c) => c.id !== res.category.id), res.category].sort((a, b) =>
-                a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind.localeCompare(b.kind),
-              ),
-              syncVersion: res.syncVersion,
-            }
-          : prev,
-      );
+      const res = await runMutation((uid) => createCategoryDoc(uid, input, key));
       return res.category;
     },
     [runMutation],
@@ -627,21 +733,7 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
 
   const updateCategory = useCallback<AuthDataContextValue['updateCategory']>(
     async (id, input) => {
-      const res = await runMutation(() =>
-        apiRequest<{ category: Category; syncVersion: number }>(`/api/categories/${id}`, {
-          method: 'PATCH',
-          body: input,
-        }),
-      );
-      setData((prev) =>
-        prev
-          ? {
-              ...prev,
-              categories: prev.categories.map((c) => (c.id === id ? res.category : c)),
-              syncVersion: res.syncVersion,
-            }
-          : prev,
-      );
+      const res = await runMutation((uid) => updateCategoryDoc(uid, id, input));
       return res.category;
     },
     [runMutation],
@@ -649,37 +741,15 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
 
   const deleteCategory = useCallback<AuthDataContextValue['deleteCategory']>(
     async (id, opts) => {
-      const params = new URLSearchParams();
-      if (opts?.archive) params.set('archive', 'true');
-      if (opts?.reassignTo) params.set('reassignTo', opts.reassignTo);
-      const qs = params.toString() ? `?${params.toString()}` : '';
-      await runMutation(() => apiRequest<{ syncVersion: number }>(`/api/categories/${id}${qs}`, { method: 'DELETE' }));
-      await loadBootstrap({ silent: true });
+      await runMutation((uid) => deleteCategoryDoc(uid, id, opts, dataRef.current));
     },
-    [loadBootstrap, runMutation],
+    [runMutation],
   );
 
   // --- Transactions ---
   const createTransaction = useCallback<AuthDataContextValue['createTransaction']>(
     async (input, key) => {
-      const res = await runMutation(() =>
-        apiRequest<{ transaction: Transaction; syncVersion: number }>('/api/transactions', {
-          method: 'POST',
-          body: input,
-          idempotencyKey: key ?? createIdempotencyKey(),
-        }),
-      );
-      setData((prev) =>
-        prev
-          ? {
-              ...prev,
-              transactions: [res.transaction, ...prev.transactions.filter((t) => t.id !== res.transaction.id)].sort((a, b) =>
-                b.transactionDate.localeCompare(a.transactionDate) || b.createdAt.localeCompare(a.createdAt),
-              ),
-              syncVersion: res.syncVersion,
-            }
-          : prev,
-      );
+      const res = await runMutation((uid) => createTransactionDoc(uid, input, key));
       return res.transaction;
     },
     [runMutation],
@@ -687,23 +757,7 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
 
   const updateTransaction = useCallback<AuthDataContextValue['updateTransaction']>(
     async (id, input) => {
-      const res = await runMutation(() =>
-        apiRequest<{ transaction: Transaction; syncVersion: number }>(`/api/transactions/${id}`, {
-          method: 'PATCH',
-          body: input,
-        }),
-      );
-      setData((prev) =>
-        prev
-          ? {
-              ...prev,
-              transactions: prev.transactions
-                .map((t) => (t.id === id ? res.transaction : t))
-                .sort((a, b) => b.transactionDate.localeCompare(a.transactionDate) || b.createdAt.localeCompare(a.createdAt)),
-              syncVersion: res.syncVersion,
-            }
-          : prev,
-      );
+      const res = await runMutation((uid) => updateTransactionDoc(uid, id, input));
       return res.transaction;
     },
     [runMutation],
@@ -711,26 +765,7 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
 
   const deleteTransaction = useCallback<AuthDataContextValue['deleteTransaction']>(
     async (id) => {
-      const res = await runMutation(() =>
-        apiRequest<{ deleted: boolean; reopenedUpcomingId?: string | null; syncVersion: number }>(
-          `/api/transactions/${id}`,
-          { method: 'DELETE' },
-        ),
-      );
-      setData((prev) =>
-        prev
-          ? {
-              ...prev,
-              transactions: prev.transactions.filter((t) => t.id !== id),
-              upcomingExpenses: res.reopenedUpcomingId
-                ? prev.upcomingExpenses.map((u) =>
-                    u.id === res.reopenedUpcomingId ? { ...u, status: 'upcoming', paidTransactionId: null, paidAt: null } : u,
-                  )
-                : prev.upcomingExpenses,
-              syncVersion: res.syncVersion,
-            }
-          : prev,
-      );
+      await runMutation((uid) => deleteTransactionDoc(uid, id));
     },
     [runMutation],
   );
@@ -738,24 +773,7 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
   // --- Transfers ---
   const createTransfer = useCallback<AuthDataContextValue['createTransfer']>(
     async (input, key) => {
-      const res = await runMutation(() =>
-        apiRequest<{ transfer: Transfer; syncVersion: number }>('/api/transfers', {
-          method: 'POST',
-          body: input,
-          idempotencyKey: key ?? createIdempotencyKey(),
-        }),
-      );
-      setData((prev) =>
-        prev
-          ? {
-              ...prev,
-              transfers: [res.transfer, ...prev.transfers.filter((t) => t.id !== res.transfer.id)].sort((a, b) =>
-                b.transferDate.localeCompare(a.transferDate) || b.createdAt.localeCompare(a.createdAt),
-              ),
-              syncVersion: res.syncVersion,
-            }
-          : prev,
-      );
+      const res = await runMutation((uid) => createTransferDoc(uid, input, dataRef.current, key));
       return res.transfer;
     },
     [runMutation],
@@ -763,21 +781,7 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
 
   const updateTransfer = useCallback<AuthDataContextValue['updateTransfer']>(
     async (id, input) => {
-      const res = await runMutation(() =>
-        apiRequest<{ transfer: Transfer; syncVersion: number }>(`/api/transfers/${id}`, {
-          method: 'PATCH',
-          body: input,
-        }),
-      );
-      setData((prev) =>
-        prev
-          ? {
-              ...prev,
-              transfers: prev.transfers.map((t) => (t.id === id ? res.transfer : t)),
-              syncVersion: res.syncVersion,
-            }
-          : prev,
-      );
+      const res = await runMutation((uid) => updateTransferDoc(uid, id, input, dataRef.current));
       return res.transfer;
     },
     [runMutation],
@@ -785,14 +789,7 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
 
   const deleteTransfer = useCallback<AuthDataContextValue['deleteTransfer']>(
     async (id) => {
-      const res = await runMutation(() =>
-        apiRequest<{ syncVersion: number }>(`/api/transfers/${id}`, { method: 'DELETE' }),
-      );
-      setData((prev) =>
-        prev
-          ? { ...prev, transfers: prev.transfers.filter((t) => t.id !== id), syncVersion: res.syncVersion }
-          : prev,
-      );
+      await runMutation((uid) => deleteTransferDoc(uid, id));
     },
     [runMutation],
   );
@@ -800,24 +797,7 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
   // --- Upcoming Expenses ---
   const createUpcoming = useCallback<AuthDataContextValue['createUpcoming']>(
     async (input, key) => {
-      const res = await runMutation(() =>
-        apiRequest<{ upcomingExpense: UpcomingExpense; syncVersion: number }>('/api/upcoming', {
-          method: 'POST',
-          body: input,
-          idempotencyKey: key ?? createIdempotencyKey(),
-        }),
-      );
-      setData((prev) =>
-        prev
-          ? {
-              ...prev,
-              upcomingExpenses: [...prev.upcomingExpenses.filter((u) => u.id !== res.upcomingExpense.id), res.upcomingExpense].sort((a, b) =>
-                a.dueDate.localeCompare(b.dueDate),
-              ),
-              syncVersion: res.syncVersion,
-            }
-          : prev,
-      );
+      const res = await runMutation((uid) => createUpcomingDoc(uid, input, key));
       return res.upcomingExpense;
     },
     [runMutation],
@@ -825,23 +805,7 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
 
   const updateUpcoming = useCallback<AuthDataContextValue['updateUpcoming']>(
     async (id, input) => {
-      const res = await runMutation(() =>
-        apiRequest<{ upcomingExpense: UpcomingExpense; syncVersion: number }>(`/api/upcoming/${id}`, {
-          method: 'PATCH',
-          body: input,
-        }),
-      );
-      setData((prev) =>
-        prev
-          ? {
-              ...prev,
-              upcomingExpenses: prev.upcomingExpenses
-                .map((u) => (u.id === id ? res.upcomingExpense : u))
-                .sort((a, b) => a.dueDate.localeCompare(b.dueDate)),
-              syncVersion: res.syncVersion,
-            }
-          : prev,
-      );
+      const res = await runMutation((uid) => updateUpcomingDoc(uid, id, input));
       return res.upcomingExpense;
     },
     [runMutation],
@@ -849,39 +813,14 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
 
   const markUpcomingPaid = useCallback<AuthDataContextValue['markUpcomingPaid']>(
     async (id, input) => {
-      const res = await runMutation(() =>
-        apiRequest<{ upcomingExpense: UpcomingExpense; transaction: Transaction; syncVersion: number }>(
-          `/api/upcoming/${id}/pay`,
-          { method: 'POST', body: input },
-        ),
-      );
-      setData((prev) =>
-        prev
-          ? {
-              ...prev,
-              upcomingExpenses: prev.upcomingExpenses.map((u) => (u.id === id ? res.upcomingExpense : u)),
-              transactions: [res.transaction, ...prev.transactions].sort((a, b) =>
-                b.transactionDate.localeCompare(a.transactionDate) || b.createdAt.localeCompare(a.createdAt),
-              ),
-              syncVersion: res.syncVersion,
-            }
-          : prev,
-      );
-      return { upcomingExpense: res.upcomingExpense, transaction: res.transaction };
+      return runMutation((uid) => markUpcomingPaidDoc(uid, id, input));
     },
     [runMutation],
   );
 
   const deleteUpcoming = useCallback<AuthDataContextValue['deleteUpcoming']>(
     async (id) => {
-      const res = await runMutation(() =>
-        apiRequest<{ syncVersion: number }>(`/api/upcoming/${id}`, { method: 'DELETE' }),
-      );
-      setData((prev) =>
-        prev
-          ? { ...prev, upcomingExpenses: prev.upcomingExpenses.filter((u) => u.id !== id), syncVersion: res.syncVersion }
-          : prev,
-      );
+      await runMutation((uid) => deleteUpcomingDoc(uid, id));
     },
     [runMutation],
   );
@@ -889,18 +828,7 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
   // --- Budgets ---
   const createBudget = useCallback<AuthDataContextValue['createBudget']>(
     async (input, key) => {
-      const res = await runMutation(() =>
-        apiRequest<{ budget: Budget; syncVersion: number }>('/api/budgets', {
-          method: 'POST',
-          body: input,
-          idempotencyKey: key ?? createIdempotencyKey(),
-        }),
-      );
-      setData((prev) =>
-        prev
-          ? { ...prev, budgets: [...prev.budgets.filter((b) => b.id !== res.budget.id), res.budget], syncVersion: res.syncVersion }
-          : prev,
-      );
+      const res = await runMutation((uid) => createBudgetDoc(uid, input, dataRef.current, key));
       return res.budget;
     },
     [runMutation],
@@ -908,17 +836,7 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
 
   const updateBudget = useCallback<AuthDataContextValue['updateBudget']>(
     async (id, input) => {
-      const res = await runMutation(() =>
-        apiRequest<{ budget: Budget; syncVersion: number }>(`/api/budgets/${id}`, {
-          method: 'PATCH',
-          body: input,
-        }),
-      );
-      setData((prev) =>
-        prev
-          ? { ...prev, budgets: prev.budgets.map((b) => (b.id === id ? res.budget : b)), syncVersion: res.syncVersion }
-          : prev,
-      );
+      const res = await runMutation((uid) => updateBudgetDoc(uid, id, input, dataRef.current));
       return res.budget;
     },
     [runMutation],
@@ -926,14 +844,7 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
 
   const deleteBudget = useCallback<AuthDataContextValue['deleteBudget']>(
     async (id) => {
-      const res = await runMutation(() =>
-        apiRequest<{ syncVersion: number }>(`/api/budgets/${id}`, { method: 'DELETE' }),
-      );
-      setData((prev) =>
-        prev
-          ? { ...prev, budgets: prev.budgets.filter((b) => b.id !== id), syncVersion: res.syncVersion }
-          : prev,
-      );
+      await runMutation((uid) => deleteBudgetDoc(uid, id));
     },
     [runMutation],
   );
@@ -941,18 +852,7 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
   // --- Loans & Repayments ---
   const createLoan = useCallback<AuthDataContextValue['createLoan']>(
     async (input, key) => {
-      const res = await runMutation(() =>
-        apiRequest<{ loan: Loan; syncVersion: number }>('/api/loans', {
-          method: 'POST',
-          body: input,
-          idempotencyKey: key ?? createIdempotencyKey(),
-        }),
-      );
-      setData((prev) =>
-        prev
-          ? { ...prev, loans: [res.loan, ...prev.loans.filter((l) => l.id !== res.loan.id)], syncVersion: res.syncVersion }
-          : prev,
-      );
+      const res = await runMutation((uid) => createLoanDoc(uid, input, key));
       return res.loan;
     },
     [runMutation],
@@ -960,17 +860,7 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
 
   const updateLoan = useCallback<AuthDataContextValue['updateLoan']>(
     async (id, input) => {
-      const res = await runMutation(() =>
-        apiRequest<{ loan: Loan; syncVersion: number }>(`/api/loans/${id}`, {
-          method: 'PATCH',
-          body: input,
-        }),
-      );
-      setData((prev) =>
-        prev
-          ? { ...prev, loans: prev.loans.map((l) => (l.id === id ? res.loan : l)), syncVersion: res.syncVersion }
-          : prev,
-      );
+      const res = await runMutation((uid) => updateLoanDoc(uid, id, input));
       return res.loan;
     },
     [runMutation],
@@ -978,41 +868,14 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
 
   const deleteLoan = useCallback<AuthDataContextValue['deleteLoan']>(
     async (id) => {
-      const res = await runMutation(() =>
-        apiRequest<{ syncVersion: number }>(`/api/loans/${id}`, { method: 'DELETE' }),
-      );
-      setData((prev) =>
-        prev
-          ? {
-              ...prev,
-              loans: prev.loans.filter((l) => l.id !== id),
-              loanRepayments: prev.loanRepayments.filter((r) => r.loanId !== id),
-              syncVersion: res.syncVersion,
-            }
-          : prev,
-      );
+      await runMutation((uid) => deleteLoanDoc(uid, id, dataRef.current));
     },
     [runMutation],
   );
 
   const createRepayment = useCallback<AuthDataContextValue['createRepayment']>(
     async (loanId, input) => {
-      const res = await runMutation(() =>
-        apiRequest<{ repayment: LoanRepayment; loan: Loan; syncVersion: number }>(`/api/loans/${loanId}/repayments`, {
-          method: 'POST',
-          body: input,
-        }),
-      );
-      setData((prev) =>
-        prev
-          ? {
-              ...prev,
-              loanRepayments: [res.repayment, ...prev.loanRepayments],
-              loans: prev.loans.map((l) => (l.id === loanId ? res.loan : l)),
-              syncVersion: res.syncVersion,
-            }
-          : prev,
-      );
+      const res = await runMutation((uid) => createRepaymentDoc(uid, loanId, input, dataRef.current));
       return res.repayment;
     },
     [runMutation],
@@ -1020,22 +883,7 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
 
   const updateRepayment = useCallback<AuthDataContextValue['updateRepayment']>(
     async (id, input) => {
-      const res = await runMutation(() =>
-        apiRequest<{ repayment: LoanRepayment; loan: Loan | null; syncVersion: number }>(`/api/repayments/${id}`, {
-          method: 'PATCH',
-          body: input,
-        }),
-      );
-      setData((prev) =>
-        prev
-          ? {
-              ...prev,
-              loanRepayments: prev.loanRepayments.map((r) => (r.id === id ? res.repayment : r)),
-              loans: res.loan ? prev.loans.map((l) => (l.id === res.loan!.id ? res.loan! : l)) : prev.loans,
-              syncVersion: res.syncVersion,
-            }
-          : prev,
-      );
+      const res = await runMutation((uid) => updateRepaymentDoc(uid, id, input, dataRef.current));
       return res.repayment;
     },
     [runMutation],
@@ -1043,19 +891,7 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
 
   const deleteRepayment = useCallback<AuthDataContextValue['deleteRepayment']>(
     async (id) => {
-      const res = await runMutation(() =>
-        apiRequest<{ loan: Loan | null; syncVersion: number }>(`/api/repayments/${id}`, { method: 'DELETE' }),
-      );
-      setData((prev) =>
-        prev
-          ? {
-              ...prev,
-              loanRepayments: prev.loanRepayments.filter((r) => r.id !== id),
-              loans: res.loan ? prev.loans.map((l) => (l.id === res.loan!.id ? res.loan! : l)) : prev.loans,
-              syncVersion: res.syncVersion,
-            }
-          : prev,
-      );
+      await runMutation((uid) => deleteRepaymentDoc(uid, id, dataRef.current));
     },
     [runMutation],
   );
@@ -1063,22 +899,7 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
   // --- Deliveries ---
   const createDelivery = useCallback<AuthDataContextValue['createDelivery']>(
     async (input, key) => {
-      const res = await runMutation(() =>
-        apiRequest<{ delivery: Delivery; syncVersion: number }>('/api/deliveries', {
-          method: 'POST',
-          body: input,
-          idempotencyKey: key ?? createIdempotencyKey(),
-        }),
-      );
-      setData((prev) =>
-        prev
-          ? {
-              ...prev,
-              deliveries: [res.delivery, ...prev.deliveries.filter((d) => d.id !== res.delivery.id)],
-              syncVersion: res.syncVersion,
-            }
-          : prev,
-      );
+      const res = await runMutation((uid) => createDeliveryDoc(uid, input, key));
       return res.delivery;
     },
     [runMutation],
@@ -1086,21 +907,7 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
 
   const updateDelivery = useCallback<AuthDataContextValue['updateDelivery']>(
     async (id, input) => {
-      const res = await runMutation(() =>
-        apiRequest<{ delivery: Delivery; syncVersion: number }>(`/api/deliveries/${id}`, {
-          method: 'PATCH',
-          body: input,
-        }),
-      );
-      setData((prev) =>
-        prev
-          ? {
-              ...prev,
-              deliveries: prev.deliveries.map((d) => (d.id === id ? res.delivery : d)),
-              syncVersion: res.syncVersion,
-            }
-          : prev,
-      );
+      const res = await runMutation((uid) => updateDeliveryDoc(uid, id, input));
       return res.delivery;
     },
     [runMutation],
@@ -1108,14 +915,7 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
 
   const deleteDelivery = useCallback<AuthDataContextValue['deleteDelivery']>(
     async (id) => {
-      const res = await runMutation(() =>
-        apiRequest<{ syncVersion: number }>(`/api/deliveries/${id}`, { method: 'DELETE' }),
-      );
-      setData((prev) =>
-        prev
-          ? { ...prev, deliveries: prev.deliveries.filter((d) => d.id !== id), syncVersion: res.syncVersion }
-          : prev,
-      );
+      await runMutation((uid) => deleteDeliveryDoc(uid, id));
     },
     [runMutation],
   );
@@ -1134,12 +934,8 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
       resolvedDark,
       setThemePreference,
       loginWithGoogle,
-      registerWithEmail,
-      loginWithEmail,
       logout,
-      logoutAllSessions,
       updateProfile,
-      changePassword,
       refreshAll,
       createAccount,
       updateAccount,
@@ -1172,7 +968,6 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
     }),
     [
       authReady,
-      changePassword,
       createAccount,
       createBudget,
       createCategory,
@@ -1195,13 +990,10 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
       isOnline,
       lastSyncedAt,
       loadingData,
-      loginWithEmail,
       loginWithGoogle,
       logout,
-      logoutAllSessions,
       markUpcomingPaid,
       refreshAll,
-      registerWithEmail,
       resolvedDark,
       setThemePreference,
       syncError,

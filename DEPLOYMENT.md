@@ -1,63 +1,70 @@
 # Deploying KwartaKo
 
-KwartaKo is a full-stack React + Vite + Express + PostgreSQL (Drizzle ORM) Progressive Web App (PWA) using Cloud SQL for PostgreSQL and Firebase Authentication.
+KwartaKo is a React + Vite Progressive Web App (PWA) backed by **Firebase Authentication (Google Sign-In)** and **Firebase Cloud Firestore (Enterprise Edition)** for persistent storage and real-time cross-device sync.
 
-## 1. Environment Variables
+- **Firebase project ID:** `flash-pagoda-gg33w`
+- **Firestore database ID:** `ai-studio-kwartako4-ef9b3363-a53d-4f91-a88b-50e8c0fd4d96` (`asia-south1`)
+- **Client config:** `firebase-applet-config.json` (public client configuration only; never commit private credentials).
 
-Configure these server-side environment variables (never expose database credentials to the browser):
+## 1. Deploy to Cloudflare Pages (Static Hosting)
 
-- `SQL_HOST` — PostgreSQL host / proxy address
-- `SQL_USER` — Application database user
-- `SQL_PASSWORD` — Application database password
-- `SQL_DB_NAME` — PostgreSQL database name
-- `SQL_ADMIN_USER` — Admin user used only for schema pushes (`drizzle-kit`)
-- `SQL_ADMIN_PASSWORD` — Admin password used only for schema pushes
-- `APP_URL` — Public HTTPS origin of the deployed app
-- `PORT` — Server listening port (defaults to `3000`)
-- `NODE_ENV` — `production` in deployed builds
+Because live workspace data now reads and writes directly to Cloud Firestore with Firebase security rules, KwartaKo runs as a static SPA on Cloudflare Pages with **no backend database secrets required**:
 
-Client Firebase config is read from `firebase-applet-config.json` (public client identifier only, no private keys).
+1. Connect your repository in **Cloudflare Dashboard → Workers & Pages → Create → Pages**.
+2. Set the build configuration:
+   - **Framework preset:** `None` (or `Vite`)
+   - **Build command:** `npm run build`
+   - **Build output directory:** `dist`
+3. Add the build environment variable:
+   - `NODE_VERSION` = `22`
+4. `public/_redirects` (`/* /index.html 200`) is already included and automatically copied into `dist/` so direct visits and refreshes on routes such as `/dashboard` or `/settings` load cleanly.
+5. **Authorize your domain for Google Sign-In (required):**
+   - Open **Firebase Console → Authentication → Settings → Authorized domains**.
+   - Add your generated `*.pages.dev` domain (and any custom domain you attach). Without this step, Google Sign-In will show an `auth/unauthorized-domain` error.
 
-## 2. Database Schema
+## 2. Hosted Server (AI Studio / Cloud Run) & Cloud SQL Migration
 
-Push the Drizzle PostgreSQL schema in `src/db/schema.ts`:
+The Express server (`server.ts`, started with `npm start`) remains intact for environments that run Node.js alongside the legacy Cloud SQL PostgreSQL instance (`ai-studio-ef9b3363`):
+
+- Existing Cloud SQL rows are preserved and never deleted automatically.
+- On the first Firestore sign-in **from the hosted server**, KwartaKo automatically checks `/api/bootstrap` and migrates any existing accounts, categories, transactions, and settings once into Firestore.
+- If you previously created an account in Cloud SQL, sign in **once on the hosted AI Studio / Cloud Run URL** before switching to Cloudflare Pages so your existing record transfers over automatically.
+
+## 3. Receipt & Document Attachments
+
+Images and PDFs are **never** stored inside Firestore documents (Firestore enforces a 1 MiB document limit). Only small metadata references (`id`, `fileName`, `mimeType`, `sizeBytes`, `createdAt`) are stored on transaction and delivery documents.
+
+- **On the hosted Express server:** uploads and private viewing continue to work via authenticated `/api/attachments` routes (PNG, JPEG, WebP, PDF, max 5 MB).
+- **On static hosts (Cloudflare Pages):** `/api/attachments` is not present, so attempting to upload or open a file displays an inline notice. To enable binary file storage on a static deployment, connect **Firebase Storage** or **Cloudflare R2** (via a small Worker or signed upload endpoint).
+
+## 4. Firestore Schema & Security Rules
+
+- `firebase-blueprint.json` defines the 12 entities and collection paths under `/users/{userId}` (with email PII split into `/users/{userId}/private/info`).
+- `firestore.rules` enforces default-deny, verified-email ownership (`request.auth.token.email_verified == true && request.auth.uid == userId`), strict field whitelisting and length bounds matching `src/shared/validation.ts`, exact integer centavos, atomic bill mark-paid / reopen rules, and append-only audit logs.
+- Please review and audit `firestore.rules` carefully before sharing KwartaKo broadly with other users.
+
+To validate locally before deploying:
 
 ```bash
-npx drizzle-kit push --config=src/db/drizzle.config.ts
-```
-
-This creates the 15 normalized tables (`users`, `user_sessions`, `accounts`, `categories`, `transactions`, `transfers`, `upcoming_expenses`, `budgets`, `loans`, `loan_repayments`, `deliveries`, `attachments`, `attachment_blobs`, `idempotency_keys`, `audit_logs`) with foreign keys, unique constraints, and indexes. Never drop existing tables or run destructive resets on a live database.
-
-## 3. Build & Start
-
-```bash
-npm install
+npx eslint firestore.rules
+npx tsx --test src/shared/finance.test.ts firestore.rules.test.ts
+npm run lint
 npm run build
-npm start
 ```
-
-- `npm run build` compiles the Vite production bundle into `dist/`, copies `src/assets`, and generates the PWA web manifest and Workbox service worker (`dist/sw.js`).
-- `npm start` runs `tsx server.ts`, serving `/api/*` and the static `dist/` bundle with SPA fallback on port `3000` (or `$PORT`).
-
-## 4. Authentication & Password Recovery
-
-- **Email & password accounts**: Handled directly by the Express server using `scrypt` password hashing and SHA-256 hashed opaque session tokens stored in PostgreSQL (`user_sessions`) via `HttpOnly; Secure; SameSite=None; Partitioned` cookies.
-- **Google Sign-In**: Verified on the server via `firebase-admin` `verifyIdToken()`. Ensure your production domain is listed under **Firebase Console → Authentication → Settings → Authorized domains**.
-- **Password reset emails**: No outbound SMTP provider is bundled for local password accounts. To send automated reset emails via Firebase, enable **Email/Password** in Firebase Authentication; otherwise KwartaKo informs users honestly that automated reset email delivery is not configured for local accounts and allows signed-in password changes in **Settings → Security & sessions**.
 
 ## 5. Installing KwartaKo (PWA)
 
 KwartaKo is an installable Progressive Web App, not a native Apple App Store or Google Play binary.
 
-- **Windows (Chrome / Edge)**: Open the HTTPS URL and click the install icon in the address bar or **Install app** in the sidebar / Settings.
-- **Android (Chrome)**: Tap the **Install app** banner/button or open the browser menu (`⋮`) → **Add to Home screen** / **Install app**.
-- **iOS / iPadOS (Safari)**: Tap the **Share** button → **Add to Home Screen**.
+- **Windows (Chrome / Edge):** Open the HTTPS URL and click the install icon in the address bar or **Install app** in the sidebar / Settings.
+- **Android (Chrome):** Tap **Install app** or open the browser menu (`⋮`) → **Add to Home screen** / **Install app**.
+- **iOS / iPadOS (Safari):** Tap **Share** → **Add to Home Screen**.
 
-Service worker caching applies only to the static application shell and fonts. All `/api/*` endpoints use `NetworkOnly` with `Cache-Control: private, no-store` so private financial records are never cached in shared or unauthenticated browser caches.
+The service worker caches only the public app shell and fonts; Firestore traffic goes directly to Firebase.
 
-## 6. Free-Tier Notes & Limits
+## 6. Free-Tier Limits
 
-- **Cloud SQL for PostgreSQL (Developer Edition via AI Studio)**: 0.5 vCPU, 2 GB RAM, 1 GB storage with scale-to-zero included in the AI Studio starter tier. Note that Google Cloud does not offer a permanent standalone "Always Free" Cloud SQL tier outside AI Studio / new-account trial credits; upgrading beyond starter limits or enabling paid options incurs billing.
-- **Attachment Storage**: Private receipts and order images (PNG, JPEG, WebP, PDF, max 5 MB per file) are stored in PostgreSQL `attachment_blobs` (isolated per user, served via authenticated `/api/attachments/:id/content`). Keep total uploads well within the 1 GB database allocation (or migrate to object storage such as Cloudflare R2 if you later attach a payment method).
-- **Firebase Authentication**: Spark plan requires no credit card for standard Google Sign-In and Email/Password (~150 reset emails/day). Upgrading to Blaze unlocks 50,000 free MAU before per-MAU charges apply.
-- **Cloud Run Hosting**: Includes a monthly Always Free allowance (select US regions; 2M requests, 240,000 vCPU-s, 450,000 GiB-s, 1 GB North America egress) once a GCP billing account is linked for publishing; verify region-specific pricing for `asia-south1` / `asia-northeast1`.
+- **Cloud Firestore (Enterprise Edition, Spark plan):** Daily free-tier caps reset at midnight Pacific time — **50,000 read units**, **40,000 write units**, and **50,000 real-time update units** per day. See the Spark column under Enterprise edition at https://firebase.google.com/pricing#cloud-firestore, or upgrade in the Firebase Console:
+  `https://console.firebase.google.com/project/flash-pagoda-gg33w/firestore/databases/ai-studio-kwartako4-ef9b3363-a53d-4f91-a88b-50e8c0fd4d96/data?openUpgradeDialog=true`
+- **Firebase Authentication:** Google Sign-In is configured on the Spark plan with no credit card required.
+- **Cloudflare Pages:** Free tier covers unlimited static requests and 500 builds/month.
