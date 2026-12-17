@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>KwartaKo — Personal Finance &amp; Delivery Tracker</title>
+    <meta name="description" content="Personal finance management and Shopee &amp; TikTok Shop delivery tracker with persistent cloud sync, budgeting, loans, and private receipt storage." />
+    <meta property="og:title" content="KwartaKo — Personal Finance &amp; Delivery Tracker" />
+    <meta property="og:description" content="Track income, expenses, Philippine bank and e-wallet accounts, budgets, loans, receipts, and Shopee or TikTok Shop deliveries in one calm workspace." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#F6F4EE" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#161918" media="(prefers-color-scheme: dark)" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="KwartaKo" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <script>
+      try {
+        var t = localStorage.getItem('kwartako_theme');
+        if (t === 'dark' || ((!t || t === 'system') && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+          document.documentElement.classList.add('dark');
+        }
+      } catch (e) {}
+    </script>
+  </head>
+  <body class="bg-[#F6F4EE] text-[#161A18] dark:bg-[#161918] dark:text-[#F2F0EA] antialiased selection:bg-[#0F6A4B]/20 selection:text-[#0B4D36] dark:selection:bg-[#3ECF9B]/25 dark:selection:text-[#E6FAF2]">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,119 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Google Sans", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-display: "Google Sans", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-ivory-50: #FAF9F5;
+  --color-ivory-100: #F6F4EE;
+  --color-ivory-200: #EFECE4;
+  --color-ivory-300: #E4E0D5;
+
+  --color-charcoal-950: #161918;
+  --color-charcoal-900: #1D211F;
+  --color-charcoal-850: #222725;
+  --color-charcoal-800: #292F2C;
+  --color-charcoal-700: #353C39;
+
+  --color-brand-50: #EAF5F0;
+  --color-brand-100: #CEE9DD;
+  --color-brand-500: #147D58;
+  --color-brand-600: #0F6A4B;
+  --color-brand-700: #0B543B;
+  --color-brand-800: #083F2C;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .dark body {
+    letter-spacing: 0.004em;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  button:not(:disabled),
+  a[href],
+  select:not(:disabled) {
+    cursor: pointer;
+  }
+
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Subtle topographic contour motif for hero & feature accents (pure CSS data SVG, light & dark) */
+.kk-contour-surface {
+  background-image:
+    radial-gradient(circle at 86% 12%, rgba(15, 106, 75, 0.07), transparent 42%),
+    radial-gradient(circle at 12% 88%, rgba(15, 106, 75, 0.04), transparent 38%);
+}
+
+.dark .kk-contour-surface {
+  background-image:
+    radial-gradient(circle at 86% 12%, rgba(62, 207, 155, 0.08), transparent 44%),
+    radial-gradient(circle at 12% 88%, rgba(20, 125, 88, 0.06), transparent 40%);
+}
+
+/* Subtle organic grain overlay */
+.kk-grain {
+  background-image: radial-gradient(rgba(22, 26, 24, 0.035) 0.6px, transparent 0.6px);
+  background-size: 14px 14px;
+}
+
+.dark .kk-grain {
+  background-image: radial-gradient(rgba(242, 240, 234, 0.03) 0.6px, transparent 0.6px);
+  background-size: 14px 14px;
+}
+
+@keyframes kk-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.kk-enter {
+  animation: kk-fade-up 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .kk-enter {
+    animation: none;
+  }
+  * {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

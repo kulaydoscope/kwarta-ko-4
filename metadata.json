@@ -1,0 +1,6 @@
+{
+  "name": "KwartaKo",
+  "description": "Personal finance management and Shopee & TikTok Shop delivery tracker with persistent cloud sync, budgeting, loans, and private receipt storage.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
