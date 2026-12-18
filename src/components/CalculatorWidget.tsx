@@ -107,7 +107,6 @@ export function CalculatorWidget() {
     setWaitingNext(true);
   }, [display, operator, stored]);
 
-  // Scoped keyboard shortcuts when focus is inside the calculator panel
   useEffect(() => {
     const el = panelRef.current;
     if (!el || mode !== 'open') return;
@@ -156,25 +155,25 @@ export function CalculatorWidget() {
         type="button"
         onClick={() => setMode('open')}
         aria-label="Open calculator"
-        className="fixed bottom-20 right-4 z-30 flex h-11 w-11 items-center justify-center rounded-2xl border border-[#DDD8CB] bg-white text-[#161A18] shadow-md shadow-black/5 transition-colors hover:border-[#0F6A4B] hover:text-[#0F6A4B] dark:border-[#323A36] dark:bg-[#1E2220] dark:text-[#F2F0EA] dark:hover:border-[#3ECF9B] dark:hover:text-[#3ECF9B] lg:bottom-6 lg:right-6"
+        className="kk-glass fixed bottom-20 right-4 z-30 flex h-11 w-11 items-center justify-center rounded-full border border-kk-border text-kk-ink kk-shadow-md transition-all hover:border-kk-border-strong hover:text-kk-accent active:scale-95 lg:bottom-6 lg:right-6"
       >
-        <Calculator className="h-5 w-5" aria-hidden="true" />
+        <Calculator className="h-[18px] w-[18px]" aria-hidden="true" />
       </button>
     );
   }
 
   if (mode === 'minimized') {
     return (
-      <div className="fixed bottom-20 right-4 z-30 flex items-center gap-2 rounded-2xl border border-[#DDD8CB] bg-white py-2 pl-3.5 pr-2 shadow-lg shadow-black/10 dark:border-[#323A36] dark:bg-[#1E2220] lg:bottom-6 lg:right-6">
-        <Calculator className="h-4 w-4 text-[#0F6A4B] dark:text-[#3ECF9B]" aria-hidden="true" />
-        <span className="max-w-[120px] truncate font-mono text-sm font-medium tabular-nums text-[#161A18] dark:text-[#F2F0EA]">
+      <div className="kk-glass fixed bottom-20 right-4 z-30 flex items-center gap-2 rounded-full border border-kk-border py-1.5 pl-3.5 pr-1.5 kk-shadow-md lg:bottom-6 lg:right-6">
+        <Calculator className="h-4 w-4 text-kk-accent" aria-hidden="true" />
+        <span className="max-w-[120px] truncate font-mono text-sm font-medium tabular-nums text-kk-ink">
           {display}
         </span>
         <button
           type="button"
           onClick={() => setMode('open')}
           aria-label="Restore calculator"
-          className="flex h-7 w-7 items-center justify-center rounded-lg text-[#5C6660] hover:bg-[#EFECE4] dark:text-[#9DA6A1] dark:hover:bg-[#2A302D]"
+          className="flex h-7 w-7 items-center justify-center rounded-full text-kk-muted hover:bg-kk-surface-2 hover:text-kk-ink"
         >
           <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
@@ -182,7 +181,7 @@ export function CalculatorWidget() {
           type="button"
           onClick={() => setMode('closed')}
           aria-label="Close calculator"
-          className="flex h-7 w-7 items-center justify-center rounded-lg text-[#5C6660] hover:bg-[#EFECE4] dark:text-[#9DA6A1] dark:hover:bg-[#2A302D]"
+          className="flex h-7 w-7 items-center justify-center rounded-full text-kk-muted hover:bg-kk-surface-2 hover:text-kk-ink"
         >
           <X className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
@@ -191,14 +190,14 @@ export function CalculatorWidget() {
   }
 
   const keyBase =
-    'flex h-11 items-center justify-center rounded-xl text-sm font-medium transition-colors duration-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F6A4B] dark:focus-visible:ring-[#3ECF9B]';
-  const numKey = `${keyBase} bg-[#F6F4EE] text-[#161A18] hover:bg-[#EAE6DC] active:bg-[#E0DBD0] dark:bg-[#252B28] dark:text-[#F2F0EA] dark:hover:bg-[#2E3531]`;
-  const fnKey = `${keyBase} bg-[#ECE8DF] text-[#2F3733] hover:bg-[#E1DCD0] dark:bg-[#2C332F] dark:text-[#D5DBD7] dark:hover:bg-[#353E39]`;
+    'flex h-12 items-center justify-center rounded-[14px] text-[15px] font-medium transition-all duration-100 active:scale-[0.95] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kk-accent';
+  const numKey = `${keyBase} bg-kk-surface-2 text-kk-ink hover:bg-kk-surface-hover`;
+  const fnKey = `${keyBase} bg-kk-control text-kk-ink-2 hover:bg-kk-surface-hover`;
   const opKey = (active: boolean) =>
     `${keyBase} ${
       active
-        ? 'bg-[#0F6A4B] text-white dark:bg-[#147D58]'
-        : 'bg-[#E5F1EC] text-[#0B543B] hover:bg-[#D5E9E0] dark:bg-[#19352B] dark:text-[#5EE0B0] dark:hover:bg-[#1F4235]'
+        ? 'bg-kk-accent text-white'
+        : 'bg-kk-accent-soft text-kk-accent-ink hover:opacity-85'
     }`;
 
   return (
@@ -207,11 +206,11 @@ export function CalculatorWidget() {
       tabIndex={-1}
       role="region"
       aria-label="Calculator"
-      className="kk-enter fixed bottom-20 left-4 z-30 w-[264px] rounded-2xl border border-[#DDD8CB] bg-white p-3.5 shadow-2xl shadow-black/15 focus:outline-none dark:border-[#323A36] dark:bg-[#1D211F] lg:bottom-6 lg:left-auto lg:right-6"
+      className="animate-kk-enter fixed bottom-20 left-4 z-30 w-[268px] rounded-[24px] border border-kk-border bg-kk-surface p-3.5 kk-shadow-lg focus:outline-none lg:bottom-6 lg:left-auto lg:right-6"
     >
-      <div className="mb-2.5 flex items-center justify-between">
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-[#3E4742] dark:text-[#C5CCC8]">
-          <Calculator className="h-3.5 w-3.5 text-[#0F6A4B] dark:text-[#3ECF9B]" aria-hidden="true" />
+      <div className="mb-2.5 flex items-center justify-between px-0.5">
+        <div className="flex items-center gap-1.5 text-xs font-medium text-kk-muted">
+          <Calculator className="h-3.5 w-3.5 text-kk-accent" aria-hidden="true" />
           Calculator
         </div>
         <div className="flex items-center gap-0.5">
@@ -219,15 +218,15 @@ export function CalculatorWidget() {
             type="button"
             onClick={() => void copyResult()}
             aria-label="Copy calculator result"
-            className="flex h-7 w-7 items-center justify-center rounded-lg text-[#5C6660] hover:bg-[#EFECE4] dark:text-[#9DA6A1] dark:hover:bg-[#2A302D]"
+            className="flex h-7 w-7 items-center justify-center rounded-full text-kk-muted hover:bg-kk-surface-2 hover:text-kk-ink"
           >
-            {copied ? <Check className="h-3.5 w-3.5 text-[#0F6A4B] dark:text-[#3ECF9B]" /> : <Copy className="h-3.5 w-3.5" />}
+            {copied ? <Check className="h-3.5 w-3.5 text-kk-positive" /> : <Copy className="h-3.5 w-3.5" />}
           </button>
           <button
             type="button"
             onClick={() => setMode('minimized')}
             aria-label="Minimize calculator"
-            className="flex h-7 w-7 items-center justify-center rounded-lg text-[#5C6660] hover:bg-[#EFECE4] dark:text-[#9DA6A1] dark:hover:bg-[#2A302D]"
+            className="flex h-7 w-7 items-center justify-center rounded-full text-kk-muted hover:bg-kk-surface-2 hover:text-kk-ink"
           >
             <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -235,26 +234,26 @@ export function CalculatorWidget() {
             type="button"
             onClick={() => setMode('closed')}
             aria-label="Close calculator"
-            className="flex h-7 w-7 items-center justify-center rounded-lg text-[#5C6660] hover:bg-[#EFECE4] dark:text-[#9DA6A1] dark:hover:bg-[#2A302D]"
+            className="flex h-7 w-7 items-center justify-center rounded-full text-kk-muted hover:bg-kk-surface-2 hover:text-kk-ink"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </div>
       </div>
 
-      <div className="mb-3 rounded-xl bg-[#F6F4EE] px-3.5 py-3 text-right dark:bg-[#141716]">
-        <div className="h-4 truncate font-mono text-[11px] text-[#6B7570] dark:text-[#8B948F]">
+      <div className="mb-3 rounded-[16px] bg-kk-bg px-4 py-3 text-right">
+        <div className="h-4 truncate font-mono text-[11px] text-kk-muted">
           {expression || '\u00A0'}
         </div>
         <output
           data-testid="calculator-display"
-          className="mt-0.5 block truncate font-mono text-2xl font-medium tracking-tight tabular-nums text-[#161A18] dark:text-[#F2F0EA]"
+          className="mt-0.5 block truncate font-display text-[28px] font-medium leading-tight tracking-tight tabular-nums text-kk-ink"
         >
           {display}
         </output>
       </div>
 
-      <div className="grid grid-cols-4 gap-1.5">
+      <div className="grid grid-cols-4 gap-2">
         <button type="button" onClick={clearAll} className={`${fnKey} col-span-2`}>
           Clear
         </button>
@@ -302,7 +301,7 @@ export function CalculatorWidget() {
           type="button"
           onClick={commitEquals}
           aria-label="Equals"
-          className={`${keyBase} bg-[#0F6A4B] text-white hover:bg-[#0B543B] dark:bg-[#127854] dark:hover:bg-[#0F6647]`}
+          className={`${keyBase} bg-kk-btn-bg text-kk-btn-ink hover:bg-kk-btn-hover`}
         >
           =
         </button>

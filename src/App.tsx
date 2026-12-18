@@ -11,12 +11,12 @@ import { BrandMark } from './components/ui/BrandMark.tsx';
 import { ErrorBoundary } from './components/ui/ErrorBoundary.tsx';
 import { Button, SkeletonBlock } from './components/ui/Primitives.tsx';
 import { AccountsPage } from './pages/AccountsPage.tsx';
-import { AuthPage } from './pages/AuthPage.tsx';
 import { BudgetsPage } from './pages/BudgetsPage.tsx';
 import { DashboardPage } from './pages/DashboardPage.tsx';
 import { DeliveriesPage } from './pages/DeliveriesPage.tsx';
 import { LandingPage } from './pages/LandingPage.tsx';
 import { LoansPage } from './pages/LoansPage.tsx';
+import { OnboardingPage } from './pages/OnboardingPage.tsx';
 import { ReportsPage } from './pages/ReportsPage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
 import { TransactionsPage } from './pages/TransactionsPage.tsx';
@@ -25,7 +25,7 @@ import { UpcomingPage } from './pages/UpcomingPage.tsx';
 
 function AppRouter() {
   const { authReady, user, data, loadingData, syncError, refreshAll, switchWorkspace } = useAuthData();
-  const { route, navigate } = useRouter();
+  const { route, search, navigate } = useRouter();
 
   const [txModalOpen, setTxModalOpen] = useState(false);
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
@@ -47,14 +47,20 @@ function AppRouter() {
     setTxModalOpen(true);
   }, []);
 
+  const wantsHome = new URLSearchParams(search).get('home') === '1';
+
   useEffect(() => {
     if (!authReady) return;
-    if (isProtectedRoute(route) && !user) {
-      navigate('/auth', { replace: true });
-    } else if (route === '/auth' && user) {
+    if (route === '/auth') {
+      navigate('/welcome', { replace: true });
+    } else if (route === '/' && user && !wantsHome) {
+      navigate('/dashboard', { replace: true });
+    } else if (isProtectedRoute(route) && !user) {
+      navigate('/welcome', { replace: true });
+    } else if (route === '/welcome' && user) {
       navigate('/dashboard', { replace: true });
     }
-  }, [authReady, user, route, navigate]);
+  }, [authReady, user, route, wantsHome, navigate]);
 
   // Clear modals when switching workspace name
   useEffect(() => {
@@ -67,23 +73,24 @@ function AppRouter() {
 
   if (!authReady) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-[#F6F4EE] text-[#161A18] dark:bg-[#161918] dark:text-[#F2F0EA]">
-        <div className="flex items-center gap-2.5 text-lg font-semibold tracking-tight">
+      <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-kk-bg text-kk-ink">
+        <div className="flex items-center gap-2.5 text-lg font-medium tracking-tight">
           <BrandMark size="md" />
           KwartaKo
         </div>
-        <Loader2 className="h-5 w-5 animate-spin text-[#0F6A4B] dark:text-[#3ECF9B]" aria-label="Loading KwartaKo" />
+        <Loader2 className="h-5 w-5 animate-spin text-kk-accent" aria-label="Loading KwartaKo" />
       </div>
     );
   }
 
   if (route === '/') {
+    if (user && !wantsHome) return null;
     return <LandingPage onNavigate={navigate} />;
   }
 
-  if (route === '/auth') {
+  if (route === '/welcome' || route === '/auth') {
     if (user) return null;
-    return <AuthPage onNavigate={navigate} />;
+    return <OnboardingPage onNavigate={navigate} />;
   }
 
   if (!user) {
@@ -110,10 +117,10 @@ function AppRouter() {
               <SkeletonBlock className="h-72" />
             </div>
           ) : (
-            <div className="mx-auto mt-12 max-w-md rounded-2xl border border-[#E4E0D5] bg-white p-6 text-center dark:border-[#2B312E] dark:bg-[#1D211F]">
-              <h1 className="text-lg font-semibold">Unable to load your workspace</h1>
-              <p className="mt-2 text-sm text-[#5C6660] dark:text-[#9DA6A1]">
-                {syncError ?? 'Check your connection and retry. Your saved records remain intact on the server.'}
+            <div className="mx-auto mt-12 max-w-md rounded-[20px] border border-kk-border bg-kk-surface p-6 text-center kk-shadow-sm">
+              <h1 className="text-lg font-medium text-kk-ink">Unable to load your workspace</h1>
+              <p className="mt-2 text-sm text-kk-muted">
+                {syncError ?? 'Check your connection and retry. Your saved records remain intact.'}
               </p>
               <div className="mt-5 flex justify-center gap-2.5">
                 <Button onClick={() => void refreshAll()}>Retry</Button>
@@ -121,10 +128,10 @@ function AppRouter() {
                   variant="secondary"
                   onClick={() => {
                     switchWorkspace();
-                    navigate('/auth');
+                    navigate('/welcome');
                   }}
                 >
-                  Switch name
+                  Switch workspace
                 </Button>
               </div>
             </div>

@@ -113,7 +113,7 @@ service cloud.firestore {
       return existsAfter(/databases/$(database)/documents/users/$(userId)/upcomingExpenses/$(upcomingId));
     }
 
-    // --- Existence Helpers: Name-Keyed /workspaces/{workspaceId} ---
+    // --- Existence Helpers: Isolated /workspaces/{workspaceId} ---
     function workspaceExists(workspaceId) {
       return exists(/databases/$(database)/documents/workspaces/$(workspaceId));
     }
@@ -158,7 +158,7 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'userId', 'workspaceName', 'displayName', 'authProvider',
+          'userId', 'workspaceName', 'displayName', 'avatarStyle', 'authProvider',
           'currencyCode', 'dateFormat', 'theme',
           'categoriesSeeded', 'syncVersion',
           'createdAt', 'updatedAt'
@@ -167,10 +167,11 @@ service cloud.firestore {
         && data.userId == workspaceId
         && data.workspaceName is string && data.workspaceName.size() >= 1 && data.workspaceName.size() <= 100
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && (!('avatarStyle' in data) || (data.avatarStyle is string && data.avatarStyle.size() >= 1 && data.avatarStyle.size() <= 24 && data.avatarStyle in ['obsidian', 'slate', 'cobalt', 'indigo', 'teal', 'emerald', 'amber', 'rose']))
         && data.authProvider == 'name'
         && data.currencyCode in ['PHP', 'USD', 'EUR', 'SGD', 'JPY', 'GBP']
         && data.dateFormat in ['MMM d, yyyy', 'yyyy-MM-dd', 'dd/MM/yyyy', 'MM/dd/yyyy']
-        && data.theme in ['light', 'dark', 'system']
+        && data.theme in ['light', 'dark', 'blue-dark', 'system']
         && data.categoriesSeeded is bool
         && isValidVersion(data.syncVersion)
         && data.createdAt is timestamp
@@ -600,7 +601,7 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // 1. Active Name-Keyed Workspaces (no sign-in; non-enumerable; zero PII)
+    // 1. Active Isolated Workspaces (no sign-in; non-enumerable; zero PII)
     // =========================================================================
     match /workspaces/{workspaceId} {
       allow get: if isValidWorkspaceId(workspaceId);
@@ -620,7 +621,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           // Action: Update display preferences
-          (incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'currencyCode', 'dateFormat', 'theme', 'syncVersion', 'updatedAt'])
+          (incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'avatarStyle', 'currencyCode', 'dateFormat', 'theme', 'syncVersion', 'updatedAt'])
             && incoming().syncVersion >= existing().syncVersion)
           // Action: Mark default categories seeded (one-way)
           || (existing().categoriesSeeded == false

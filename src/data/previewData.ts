@@ -24,7 +24,7 @@ export const PREVIEW_ACCOUNTS: Account[] = [
 ];
 
 export const PREVIEW_CATEGORIES: Category[] = [
-  { id: 'pc-sal', name: 'Salary', kind: 'income', color: '#0F6A4B', icon: 'briefcase', isDefault: true, isArchived: false, version: 1, createdAt: T, updatedAt: T },
+  { id: 'pc-sal', name: 'Salary', kind: 'income', color: '#16794A', icon: 'briefcase', isDefault: true, isArchived: false, version: 1, createdAt: T, updatedAt: T },
   { id: 'pc-free', name: 'Freelance', kind: 'income', color: '#1B7F6E', icon: 'laptop', isDefault: true, isArchived: false, version: 1, createdAt: T, updatedAt: T },
   { id: 'pc-groc', name: 'Groceries', kind: 'expense', color: '#4D7C0F', icon: 'shopping-basket', isDefault: true, isArchived: false, version: 1, createdAt: T, updatedAt: T },
   { id: 'pc-food', name: 'Food & Dining', kind: 'expense', color: '#B45309', icon: 'utensils', isDefault: true, isArchived: false, version: 1, createdAt: T, updatedAt: T },

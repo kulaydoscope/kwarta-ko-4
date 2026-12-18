@@ -155,33 +155,33 @@ export function BudgetsPage() {
       {progressList.length > 0 && (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <Surface padding="md">
-            <p className="text-xs text-[#6B7570] dark:text-[#8B948F]">Total budgeted</p>
-            <p className="mt-1.5 text-2xl font-semibold tabular-nums text-[#161A18] dark:text-[#F2F0EA]">
+            <p className="text-xs text-kk-muted">Total budgeted</p>
+            <p className="mt-1.5 text-2xl font-semibold tabular-nums text-kk-ink">
               {formatCurrency(totalBudgeted, currency)}
             </p>
-            <p className="mt-1 text-xs text-[#6B7570] dark:text-[#8B948F]">
+            <p className="mt-1 text-xs text-kk-muted">
               Across {progressList.length} active {progressList.length === 1 ? 'limit' : 'limits'}
             </p>
           </Surface>
           <Surface padding="md">
-            <p className="text-xs text-[#6B7570] dark:text-[#8B948F]">Spent (paid)</p>
-            <p className="mt-1.5 text-2xl font-semibold tabular-nums text-[#161A18] dark:text-[#F2F0EA]">
+            <p className="text-xs text-kk-muted">Spent (paid)</p>
+            <p className="mt-1.5 text-2xl font-semibold tabular-nums text-kk-ink">
               {formatCurrency(totalSpent, currency)}
             </p>
-            <p className="mt-1 text-xs tabular-nums text-[#6B7570] dark:text-[#8B948F]">
+            <p className="mt-1 text-xs tabular-nums text-kk-muted">
               {totalBudgeted > 0 ? Math.round((totalSpent / totalBudgeted) * 100) : 0}% of combined limits
             </p>
           </Surface>
           <Surface padding="md">
-            <p className="text-xs text-[#6B7570] dark:text-[#8B948F]">Remaining</p>
+            <p className="text-xs text-kk-muted">Remaining</p>
             <p
               className={`mt-1.5 text-2xl font-semibold tabular-nums ${
-                totalRemaining < 0 ? 'text-[#B91C1C] dark:text-[#F87171]' : 'text-[#0F6A4B] dark:text-[#3ECF9B]'
-              }`}
+ totalRemaining < 0 ? 'text-kk-danger' : 'text-kk-positive'
+ }`}
             >
               {formatCurrency(totalRemaining, currency)}
             </p>
-            <p className="mt-1 text-xs text-[#6B7570] dark:text-[#8B948F]">
+            <p className="mt-1 text-xs text-kk-muted">
               {totalRemaining < 0 ? 'Over combined limit' : 'Within combined limit'}
             </p>
           </Surface>
@@ -209,11 +209,11 @@ export function BudgetsPage() {
                       style={{ backgroundColor: item.categoryColor }}
                       aria-hidden="true"
                     />
-                    <h2 className="truncate text-base font-semibold text-[#161A18] dark:text-[#F2F0EA]">
+                    <h2 className="truncate text-base font-semibold text-kk-ink">
                       {item.categoryName}
                     </h2>
                   </div>
-                  <p className="mt-0.5 text-xs text-[#6B7570] dark:text-[#8B948F] capitalize">
+                  <p className="mt-0.5 text-xs text-kk-muted capitalize">
                     {item.budget.period} · {item.periodLabel} ·{' '}
                     <StatusText
                       tone={item.status === 'exceeded' ? 'danger' : item.status === 'warning' ? 'warning' : 'positive'}
@@ -231,7 +231,7 @@ export function BudgetsPage() {
                     type="button"
                     onClick={() => openEdit(item.budget)}
                     aria-label={`Edit ${item.categoryName} budget`}
-                    className="flex h-8 w-8 items-center justify-center rounded-lg text-[#5C6660] hover:bg-[#EFECE4] hover:text-[#161A18] dark:text-[#9DA6A1] dark:hover:bg-[#292F2C]"
+                    className="flex h-8 w-8 items-center justify-center rounded-lg text-kk-muted hover:bg-kk-surface-2 hover:text-kk-ink"
                   >
                     <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
@@ -239,40 +239,40 @@ export function BudgetsPage() {
                     type="button"
                     onClick={() => setDeleting(item.budget)}
                     aria-label={`Delete ${item.categoryName} budget`}
-                    className="flex h-8 w-8 items-center justify-center rounded-lg text-[#5C6660] hover:bg-[#FCEAEA] hover:text-[#B91C1C] dark:text-[#9DA6A1] dark:hover:bg-[#3A1E1E] dark:hover:text-[#F87171]"
+                    className="flex h-8 w-8 items-center justify-center rounded-lg text-kk-muted hover:bg-kk-danger-soft hover:text-kk-danger "
                   >
                     <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 </div>
               </div>
 
-              <div className="h-2 w-full overflow-hidden rounded-full bg-[#EFECE4] dark:bg-[#272D2A]">
+              <div className="h-2 w-full overflow-hidden rounded-full bg-kk-track">
                 <div
                   className={`h-full rounded-full transition-all duration-300 ${
-                    item.status === 'exceeded'
-                      ? 'bg-[#B91C1C]'
-                      : item.status === 'warning'
-                        ? 'bg-[#B45309]'
-                        : 'bg-[#0F6A4B] dark:bg-[#2FB584]'
-                  }`}
+ item.status === 'exceeded'
+ ? 'bg-kk-danger'
+ : item.status === 'warning'
+ ? 'bg-kk-warning'
+ : 'bg-kk-positive'
+ }`}
                   style={{ width: `${Math.min(100, item.percentUsed)}%` }}
                 />
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
-                <span className="text-[#454E49] dark:text-[#C2C9C5]">
+                <span className="text-kk-ink-2 ">
                   Spent{' '}
-                  <strong className="font-semibold text-[#161A18] dark:text-[#F2F0EA]">
+                  <strong className="font-semibold text-kk-ink">
                     {formatCurrency(item.spentCentavos, currency)}
                   </strong>{' '}
                   of {formatCurrency(item.budget.amountCentavos, currency)} ({item.percentUsed}%)
                 </span>
                 <span
                   className={`font-medium ${
-                    item.remainingCentavos < 0
-                      ? 'text-[#B91C1C] dark:text-[#F87171]'
-                      : 'text-[#0F6A4B] dark:text-[#3ECF9B]'
-                  }`}
+ item.remainingCentavos < 0
+ ? 'text-kk-danger'
+ : 'text-kk-positive'
+ }`}
                 >
                   {item.remainingCentavos < 0
                     ? `${formatCurrency(Math.abs(item.remainingCentavos), currency)} over`
@@ -281,7 +281,7 @@ export function BudgetsPage() {
               </div>
 
               {item.budget.notes && (
-                <p className="text-xs text-[#6B7570] dark:text-[#8B948F]">{item.budget.notes}</p>
+                <p className="text-xs text-kk-muted">{item.budget.notes}</p>
               )}
             </Surface>
           ))}

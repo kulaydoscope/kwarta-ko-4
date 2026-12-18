@@ -51,7 +51,7 @@ export function AttachmentField({
 
   return (
     <div className="space-y-1.5">
-      <span className="block text-[13px] font-medium text-[#2E3632] dark:text-[#D5DBD7]">{label}</span>
+      <span className="block text-[13px] font-medium text-kk-ink-2">{label}</span>
       <input
         ref={inputRef}
         type="file"
@@ -63,16 +63,16 @@ export function AttachmentField({
       />
 
       {value ? (
-        <div className="flex items-center justify-between gap-3 rounded-xl border border-[#DDD8CB] bg-[#FAF9F5] px-3.5 py-2.5 dark:border-[#323A36] dark:bg-[#171B19]">
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-kk-border bg-kk-bg px-3.5 py-2.5">
           <div className="flex min-w-0 items-center gap-2.5">
             {value.mimeType.startsWith('image/') ? (
-              <ImageIcon className="h-4.5 w-4.5 shrink-0 text-[#0F6A4B] dark:text-[#3ECF9B]" aria-hidden="true" />
+              <ImageIcon className="h-4.5 w-4.5 shrink-0 text-kk-positive" aria-hidden="true" />
             ) : (
-              <FileText className="h-4.5 w-4.5 shrink-0 text-[#0F6A4B] dark:text-[#3ECF9B]" aria-hidden="true" />
+              <FileText className="h-4.5 w-4.5 shrink-0 text-kk-positive" aria-hidden="true" />
             )}
             <div className="min-w-0">
-              <p className="truncate text-sm font-medium text-[#161A18] dark:text-[#F2F0EA]">{value.fileName}</p>
-              <p className="text-xs text-[#6B7570] dark:text-[#8B948F] tabular-nums">
+              <p className="truncate text-sm font-medium text-kk-ink">{value.fileName}</p>
+              <p className="text-xs text-kk-muted tabular-nums">
                 {value.mimeType === 'application/pdf' ? 'PDF document' : 'Image'} · {formatFileSize(value.sizeBytes)}
               </p>
             </div>
@@ -97,7 +97,7 @@ export function AttachmentField({
               disabled={disabled || uploading}
               onClick={() => onChange(null)}
               aria-label="Remove attachment"
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-[#6B7570] hover:bg-[#FCEAEA] hover:text-[#B91C1C] dark:text-[#8B948F] dark:hover:bg-[#3A1E1E] dark:hover:text-[#F87171]"
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-kk-muted hover:bg-kk-danger-soft hover:text-kk-danger "
             >
               <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
@@ -108,27 +108,27 @@ export function AttachmentField({
           type="button"
           disabled={disabled || uploading}
           onClick={() => inputRef.current?.click()}
-          className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-[#CFC9BA] bg-[#FAF9F5] px-4 py-3.5 text-sm text-[#49534E] transition-colors hover:border-[#0F6A4B] hover:text-[#161A18] dark:border-[#38413C] dark:bg-[#171B19] dark:text-[#B0B8B3] dark:hover:border-[#3ECF9B] dark:hover:text-[#F2F0EA] disabled:opacity-50"
+          className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-kk-border bg-kk-bg px-4 py-3.5 text-sm text-kk-ink-2 transition-colors hover:border-kk-accent hover:text-kk-ink disabled:opacity-50"
         >
           {uploading ? (
             <>
-              <Loader2 className="h-4 w-4 animate-spin text-[#0F6A4B] dark:text-[#3ECF9B]" aria-hidden="true" />
+              <Loader2 className="h-4 w-4 animate-spin text-kk-positive" aria-hidden="true" />
               Uploading securely…
             </>
           ) : (
             <>
-              <Upload className="h-4 w-4 text-[#0F6A4B] dark:text-[#3ECF9B]" aria-hidden="true" />
+              <Upload className="h-4 w-4 text-kk-positive" aria-hidden="true" />
               Attach PNG, JPEG, WebP, or PDF (max 5 MB)
             </>
           )}
         </button>
       )}
       {error && (
-        <p role="alert" className="text-xs text-[#B91C1C] dark:text-[#F87171]">
+        <p role="alert" className="text-xs text-kk-danger">
           {error}
         </p>
       )}
-      <p className="text-[11px] text-[#6B7570] dark:text-[#8B948F]">
+      <p className="text-[11px] text-kk-muted">
         Optional receipt upload (requires configured object storage such as Firebase Storage or Cloudflare R2 when sign-in is disabled).
       </p>
     </div>
@@ -151,7 +151,7 @@ export function AttachmentTriggerButton({
         onClick(attachment);
       }}
       aria-label={`View attachment ${attachment.fileName}`}
-      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-[#0F6A4B] hover:bg-[#EAF5F0] dark:text-[#3ECF9B] dark:hover:bg-[#183329]"
+      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-kk-positive hover:bg-kk-accent-soft "
     >
       <Paperclip className="h-3 w-3" aria-hidden="true" />
       Receipt
@@ -240,16 +240,16 @@ export function AttachmentViewerModal({
         </>
       }
     >
-      <div className="flex min-h-[280px] items-center justify-center rounded-xl bg-[#F6F4EE] p-4 dark:bg-[#141716]">
+      <div className="flex min-h-[280px] items-center justify-center rounded-xl bg-kk-bg p-4 ">
         {loading && (
-          <div className="flex flex-col items-center gap-2 text-sm text-[#5C6660] dark:text-[#9DA6A1]">
-            <Loader2 className="h-6 w-6 animate-spin text-[#0F6A4B] dark:text-[#3ECF9B]" aria-hidden="true" />
+          <div className="flex flex-col items-center gap-2 text-sm text-kk-muted">
+            <Loader2 className="h-6 w-6 animate-spin text-kk-positive" aria-hidden="true" />
             Loading private file…
           </div>
         )}
         {!loading && error && (
           <div className="text-center">
-            <p className="text-sm text-[#B91C1C] dark:text-[#F87171]">{error}</p>
+            <p className="text-sm text-kk-danger">{error}</p>
             <Button
               variant="secondary"
               size="sm"
@@ -273,9 +273,9 @@ export function AttachmentViewerModal({
             <iframe
               src={objectUrl}
               title={attachment.fileName}
-              className="h-[58vh] w-full rounded-lg border border-[#E4E0D5] bg-white dark:border-[#2B312E]"
+              className="h-[58vh] w-full rounded-lg border border-kk-border bg-white"
             />
-            <p className="text-xs text-[#6B7570] dark:text-[#8B948F]">
+            <p className="text-xs text-kk-muted">
               If your mobile browser does not render embedded PDFs, use Download above.
             </p>
           </div>

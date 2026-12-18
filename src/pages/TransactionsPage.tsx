@@ -238,7 +238,7 @@ export function TransactionsPage({
       <Surface padding="sm" className="space-y-3">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-12">
           <div className="relative sm:col-span-2 lg:col-span-4">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#7B8580]" aria-hidden="true" />
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-kk-muted" aria-hidden="true" />
             <Input
               type="search"
               aria-label="Search transactions"
@@ -315,15 +315,15 @@ export function TransactionsPage({
               aria-label="From date"
               value={startDate}
               onChange={(e) => setStartDate(e.target.value)}
-              className="h-9 rounded-lg border border-[#DDD8CB] bg-white px-2.5 text-xs text-[#161A18] focus:border-[#0F6A4B] focus:outline-none dark:border-[#323A36] dark:bg-[#171B19] dark:text-[#F2F0EA]"
+              className="h-9 rounded-lg border border-kk-border bg-kk-surface px-2.5 text-xs text-kk-ink focus:border-kk-accent focus:outline-none"
             />
-            <span className="text-xs text-[#6B7570]" aria-hidden="true">to</span>
+            <span className="text-xs text-kk-muted" aria-hidden="true">to</span>
             <input
               type="date"
               aria-label="To date"
               value={endDate}
               onChange={(e) => setEndDate(e.target.value)}
-              className="h-9 rounded-lg border border-[#DDD8CB] bg-white px-2.5 text-xs text-[#161A18] focus:border-[#0F6A4B] focus:outline-none dark:border-[#323A36] dark:bg-[#171B19] dark:text-[#F2F0EA]"
+              className="h-9 rounded-lg border border-kk-border bg-kk-surface px-2.5 text-xs text-kk-ink focus:border-kk-accent focus:outline-none"
             />
             {mode !== 'income' && (
               <Select
@@ -344,12 +344,12 @@ export function TransactionsPage({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs tabular-nums text-[#5C6660] dark:text-[#9DA6A1]">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs tabular-nums text-kk-muted">
             <span>{filtered.length} {filtered.length === 1 ? 'entry' : 'entries'}</span>
             {mode !== 'expenses' && (
               <span>
                 Income:{' '}
-                <strong className="font-semibold text-[#0F6A4B] dark:text-[#3ECF9B]">
+                <strong className="font-semibold text-kk-positive">
                   {formatCurrency(totals.income, currency)}
                 </strong>
               </span>
@@ -358,13 +358,13 @@ export function TransactionsPage({
               <>
                 <span>
                   Paid:{' '}
-                  <strong className="font-semibold text-[#161A18] dark:text-[#F2F0EA]">
+                  <strong className="font-semibold text-kk-ink">
                     {formatCurrency(totals.paidExpense, currency)}
                   </strong>
                 </span>
                 <span>
                   Unpaid:{' '}
-                  <strong className="font-semibold text-[#A15007] dark:text-[#FBBF24]">
+                  <strong className="font-semibold text-kk-warning">
                     {formatCurrency(totals.unpaidExpense, currency)}
                   </strong>
                 </span>
@@ -392,7 +392,7 @@ export function TransactionsPage({
             {/* Desktop table */}
             <div className="hidden overflow-x-auto md:block">
               <table className="w-full text-left text-sm">
-                <thead className="border-b border-[#ECE8DE] bg-[#FAF9F5] text-xs font-medium text-[#5C6660] dark:border-[#29302C] dark:bg-[#171B19] dark:text-[#9DA6A1]">
+                <thead className="border-b border-kk-divider bg-kk-bg text-xs font-medium text-kk-muted">
                   <tr>
                     <th className="px-5 py-3">Date</th>
                     <th className="px-4 py-3">Description</th>
@@ -403,7 +403,7 @@ export function TransactionsPage({
                     <th className="px-5 py-3 text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#ECE8DE] dark:divide-[#29302C]">
+                <tbody className="divide-y divide-kk-divider">
                   {filtered.map((tx) => {
                     const cat = tx.categoryId ? catMap.get(tx.categoryId) : undefined;
                     const acc = tx.accountId ? accMap.get(tx.accountId) : undefined;
@@ -412,27 +412,27 @@ export function TransactionsPage({
                       <tr
                         key={tx.id}
                         onClick={() => setDetailTx(tx)}
-                        className="cursor-pointer transition-colors hover:bg-[#FAF9F5] dark:hover:bg-[#222725]"
+                        className="cursor-pointer transition-colors hover:bg-kk-surface-hover"
                       >
-                        <td className="whitespace-nowrap px-5 py-3.5 text-xs tabular-nums text-[#5C6660] dark:text-[#9DA6A1]">
+                        <td className="whitespace-nowrap px-5 py-3.5 text-xs tabular-nums text-kk-muted">
                           {formatDisplayDate(tx.transactionDate, dateFmt)}
                         </td>
                         <td className="max-w-[260px] px-4 py-3.5">
                           <div className="flex items-center gap-2">
-                            <span className="truncate font-medium text-[#161A18] dark:text-[#F2F0EA]">{tx.title}</span>
+                            <span className="truncate font-medium text-kk-ink">{tx.title}</span>
                             <AttachmentTriggerButton attachment={tx.attachment} onClick={onPreviewAttachment} />
                           </div>
                           {tx.notes && (
-                            <p className="truncate text-xs text-[#6B7570] dark:text-[#8B948F]">{tx.notes}</p>
+                            <p className="truncate text-xs text-kk-muted">{tx.notes}</p>
                           )}
                         </td>
-                        <td className="whitespace-nowrap px-4 py-3.5 text-xs text-[#454E49] dark:text-[#C2C9C5]">
+                        <td className="whitespace-nowrap px-4 py-3.5 text-xs text-kk-ink-2 ">
                           <span className="inline-flex items-center gap-1.5">
-                            <CategoryIcon name={cat?.icon} className="h-3.5 w-3.5 text-[#6B7570]" />
+                            <CategoryIcon name={cat?.icon} className="h-3.5 w-3.5 text-kk-muted" />
                             {cat?.name ?? 'Uncategorized'}
                           </span>
                         </td>
-                        <td className="whitespace-nowrap px-4 py-3.5 text-xs text-[#454E49] dark:text-[#C2C9C5]">
+                        <td className="whitespace-nowrap px-4 py-3.5 text-xs text-kk-ink-2 ">
                           {acc?.name ?? 'Unassigned'}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3.5">
@@ -442,10 +442,10 @@ export function TransactionsPage({
                         </td>
                         <td
                           className={`whitespace-nowrap px-4 py-3.5 text-right font-semibold tabular-nums ${
-                            isIncome
-                              ? 'text-[#0F6A4B] dark:text-[#3ECF9B]'
-                              : 'text-[#161A18] dark:text-[#F2F0EA]'
-                          }`}
+ isIncome
+ ? 'text-kk-positive'
+ : 'text-kk-ink'
+ }`}
                         >
                           {isIncome ? '+' : '-'}
                           {formatCurrency(tx.amountCentavos, currency)}
@@ -463,7 +463,7 @@ export function TransactionsPage({
                                 onClick={() => void handleMarkPaid(tx)}
                                 aria-label={`Mark ${tx.title} paid`}
                               >
-                                <Check className="h-3.5 w-3.5 text-[#0F6A4B] dark:text-[#3ECF9B]" aria-hidden="true" />
+                                <Check className="h-3.5 w-3.5 text-kk-positive" aria-hidden="true" />
                                 Mark paid
                               </Button>
                             )}
@@ -471,7 +471,7 @@ export function TransactionsPage({
                               type="button"
                               onClick={() => onEditTransaction(tx)}
                               aria-label={`Edit ${tx.title}`}
-                              className="flex h-8 w-8 items-center justify-center rounded-lg text-[#5C6660] hover:bg-[#EFECE4] hover:text-[#161A18] dark:text-[#9DA6A1] dark:hover:bg-[#292F2C] dark:hover:text-[#F2F0EA]"
+                              className="flex h-8 w-8 items-center justify-center rounded-lg text-kk-muted hover:bg-kk-surface-2 hover:text-kk-ink"
                             >
                               <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                             </button>
@@ -479,7 +479,7 @@ export function TransactionsPage({
                               type="button"
                               onClick={() => setDeletingTx(tx)}
                               aria-label={`Delete ${tx.title}`}
-                              className="flex h-8 w-8 items-center justify-center rounded-lg text-[#5C6660] hover:bg-[#FCEAEA] hover:text-[#B91C1C] dark:text-[#9DA6A1] dark:hover:bg-[#3A1E1E] dark:hover:text-[#F87171]"
+                              className="flex h-8 w-8 items-center justify-center rounded-lg text-kk-muted hover:bg-kk-danger-soft hover:text-kk-danger "
                             >
                               <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                             </button>
@@ -493,27 +493,27 @@ export function TransactionsPage({
             </div>
 
             {/* Mobile stacked rows */}
-            <ul className="divide-y divide-[#ECE8DE] dark:divide-[#29302C] md:hidden">
+            <ul className="divide-y divide-kk-divider md:hidden">
               {filtered.map((tx) => {
                 const cat = tx.categoryId ? catMap.get(tx.categoryId) : undefined;
                 const acc = tx.accountId ? accMap.get(tx.accountId) : undefined;
                 const isIncome = tx.kind === 'income';
                 return (
-                  <li key={tx.id} className="flex items-start justify-between gap-2 px-4 py-3.5 active:bg-[#FAF9F5] dark:active:bg-[#222725]">
+                  <li key={tx.id} className="flex items-start justify-between gap-2 px-4 py-3.5 active:bg-kk-bg ">
                     <button
                       type="button"
                       onClick={() => setDetailTx(tx)}
                       className="flex min-w-0 flex-1 items-start gap-3 text-left"
                     >
-                      <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#F2EFE8] text-[#454E49] dark:bg-[#252B28] dark:text-[#C2C9C5]">
+                      <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-kk-surface-2 text-kk-ink-2 ">
                         <CategoryIcon name={cat?.icon} className="h-4 w-4" />
                       </span>
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-medium text-[#161A18] dark:text-[#F2F0EA]">{tx.title}</p>
-                        <p className="truncate text-xs text-[#6B7570] dark:text-[#8B948F]">
+                        <p className="truncate text-sm font-medium text-kk-ink">{tx.title}</p>
+                        <p className="truncate text-xs text-kk-muted">
                           {cat?.name ?? 'Uncategorized'} · {acc?.name ?? 'Unassigned'}
                         </p>
-                        <p className="mt-0.5 text-[11px] text-[#7B8580] dark:text-[#86908B] tabular-nums">
+                        <p className="mt-0.5 text-[11px] text-kk-muted tabular-nums">
                           {formatDisplayDate(tx.transactionDate, dateFmt)}
                           {tx.paymentStatus === 'unpaid' ? ' · Unpaid' : ''}
                         </p>
@@ -524,8 +524,8 @@ export function TransactionsPage({
                         type="button"
                         onClick={() => setDetailTx(tx)}
                         className={`text-sm font-semibold tabular-nums ${
-                          isIncome ? 'text-[#0F6A4B] dark:text-[#3ECF9B]' : 'text-[#161A18] dark:text-[#F2F0EA]'
-                        }`}
+ isIncome ? 'text-kk-positive' : 'text-kk-ink'
+ }`}
                       >
                         {isIncome ? '+' : '-'}
                         {formatCurrency(tx.amountCentavos, currency)}

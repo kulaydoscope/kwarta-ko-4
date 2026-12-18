@@ -1,5 +1,3 @@
-import { useId } from 'react';
-
 interface BrandMarkProps {
   size?: 'sm' | 'md' | 'lg';
   className?: string;
@@ -12,7 +10,6 @@ const SIZE_MAP = {
 };
 
 export function BrandMark({ size = 'md', className = '' }: BrandMarkProps) {
-  const gradId = useId();
   return (
     <svg
       viewBox="0 0 64 64"
@@ -20,18 +17,20 @@ export function BrandMark({ size = 'md', className = '' }: BrandMarkProps) {
       aria-hidden="true"
       className={`${SIZE_MAP[size]} shrink-0 ${className}`}
     >
-      <defs>
-        <linearGradient id={gradId} x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#136A4D" />
-          <stop offset="100%" stopColor="#093628" />
-        </linearGradient>
-      </defs>
-      <rect width="64" height="64" rx="16" fill={`url(#${gradId})`} />
-      <circle cx="49" cy="17" r="20" stroke="#F6F4EE" strokeOpacity="0.1" strokeWidth="1" />
-      <circle cx="49" cy="17" r="12" stroke="#F6F4EE" strokeOpacity="0.08" strokeWidth="1" />
-      <path d="M18 19H23.5V45H18V19Z" fill="#F6F4EE" />
-      <path d="M26 32L39.5 19H46.5L33 32L46.5 45H39.5L26 32Z" fill="#F6F4EE" />
-      <path d="M26 24.5H31L26 29.5V24.5Z" fill="#9EE6CB" />
+      <rect width="64" height="64" rx="16" fill="var(--kk-btn-bg)" />
+      <rect
+        x="1"
+        y="1"
+        width="62"
+        height="62"
+        rx="15"
+        stroke="var(--kk-btn-ink)"
+        strokeOpacity="0.12"
+        strokeWidth="1.25"
+      />
+      <path d="M19 18.5H24.2V45.5H19V18.5Z" fill="var(--kk-btn-ink)" />
+      <path d="M26.8 32L39.8 18.5H46.6L33.4 32L46.6 45.5H39.8L26.8 32Z" fill="var(--kk-btn-ink)" />
+      <path d="M26.8 24.4H31.8L26.8 29.5V24.4Z" fill="var(--kk-accent)" />
     </svg>
   );
 }

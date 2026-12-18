@@ -47,22 +47,22 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       <div
         aria-live="polite"
         aria-atomic="false"
-        className="pointer-events-none fixed bottom-20 right-4 z-[70] flex w-[calc(100vw-2rem)] max-w-sm flex-col gap-2 lg:top-auto lg:bottom-6 lg:right-20"
+        className="pointer-events-none fixed bottom-20 right-4 z-[70] flex w-[calc(100vw-2rem)] max-w-sm flex-col gap-2 lg:bottom-6 lg:right-20"
       >
         {toasts.map((toast) => (
           <div
             key={toast.id}
             role={toast.tone === 'error' ? 'alert' : 'status'}
-            className="kk-enter pointer-events-auto flex items-start gap-3 rounded-2xl border border-[#E4E0D5] bg-white px-4 py-3 text-sm text-[#161A18] shadow-lg shadow-black/5 dark:border-[#2E3531] dark:bg-[#1E2220] dark:text-[#F2F0EA]"
+            className="animate-kk-enter kk-glass pointer-events-auto flex items-start gap-3 rounded-[16px] border border-kk-border px-4 py-3 text-sm text-kk-ink kk-shadow-md"
           >
             {toast.tone === 'success' && (
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#0F6A4B] dark:text-[#3ECF9B]" aria-hidden="true" />
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-kk-positive" aria-hidden="true" />
             )}
             {toast.tone === 'error' && (
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#B91C1C] dark:text-[#F87171]" aria-hidden="true" />
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-kk-danger" aria-hidden="true" />
             )}
             {toast.tone === 'info' && (
-              <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#335C67] dark:text-[#7FB3C0]" aria-hidden="true" />
+              <Info className="mt-0.5 h-4 w-4 shrink-0 text-kk-info" aria-hidden="true" />
             )}
             <div className="min-w-0 flex-1">
               <p className="leading-snug">{toast.message}</p>
@@ -73,7 +73,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                     toast.onAction?.();
                     dismissToast(toast.id);
                   }}
-                  className="mt-1.5 text-xs font-semibold text-[#0F6A4B] underline underline-offset-2 hover:text-[#0B543B] dark:text-[#3ECF9B]"
+                  className="mt-1.5 text-xs font-medium text-kk-accent-ink underline underline-offset-2"
                 >
                   {toast.actionLabel}
                 </button>
@@ -83,7 +83,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
               type="button"
               onClick={() => dismissToast(toast.id)}
               aria-label="Dismiss notification"
-              className="rounded-lg p-1 text-[#6B7570] hover:bg-[#EFECE4] hover:text-[#161A18] dark:text-[#8B948F] dark:hover:bg-[#292F2C] dark:hover:text-[#F2F0EA]"
+              className="rounded-full p-1 text-kk-muted hover:bg-kk-surface-2 hover:text-kk-ink"
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>

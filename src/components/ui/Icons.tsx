@@ -79,7 +79,7 @@ export function InstitutionMonogram({
 }) {
   const preset = INSTITUTION_PRESETS.find((p) => p.id.toLowerCase() === institution.toLowerCase());
   const code = preset && preset.id !== 'Custom' ? preset.shortCode : getInitials(name || institution);
-  const bg = preset && preset.id !== 'Custom' ? preset.bgColor : color || '#0F6A4B';
+  const bg = preset && preset.id !== 'Custom' ? preset.bgColor : color || '#111318';
   const fg = preset && preset.id !== 'Custom' ? preset.textColor : '#FFFFFF';
 
   const dims =

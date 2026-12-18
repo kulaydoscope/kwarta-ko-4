@@ -1,5 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeftRight, ChevronLeft, ChevronRight, Paperclip, Pause, Play } from 'lucide-react';
+import {
+  ArrowLeftRight,
+  ChevronLeft,
+  ChevronRight,
+  CreditCard,
+  LayoutDashboard,
+  ListOrdered,
+  Package,
+  Paperclip,
+  Pause,
+  Play,
+  Signal,
+  Wifi,
+} from 'lucide-react';
 import {
   PREVIEW_ACCOUNTS,
   PREVIEW_BUDGETS,
@@ -13,6 +26,7 @@ import {
   PREVIEW_UPCOMING,
 } from '../data/previewData.ts';
 import {
+  computeAccountBalances,
   computeBudgetProgress,
   computeDashboardMetrics,
   formatCurrency,
@@ -26,54 +40,59 @@ import { StatusText } from './ui/Primitives.tsx';
 
 type SlideId = 'overview' | 'accounts' | 'ledger' | 'budgets' | 'deliveries';
 
-const SLIDES: Array<{ id: SlideId; label: string; title: string; summary: string }> = [
+const SLIDES: Array<{ id: SlideId; label: string; title: string; summary: string; nav: string }> = [
   {
     id: 'overview',
     label: 'Overview',
-    title: 'Actual balance and projected position',
-    summary: 'Separates paid expenses, unpaid items, upcoming bills, and account transfers so nothing gets double-counted.',
+    nav: 'Dashboard',
+    title: 'Available balance and projected position',
+    summary: 'Separates paid expenses, unpaid items, upcoming bills, and transfers so nothing gets double-counted.',
   },
   {
     id: 'accounts',
     label: 'Accounts',
-    title: 'Philippine banks, e-wallets, and custom accounts',
+    nav: 'Accounts',
+    title: 'Banks, e-wallets, and custom accounts',
     summary: 'Track BPI, GCash, GoTyme Bank, BDO, MariBank, or your own accounts with balances derived straight from your ledger.',
   },
   {
     id: 'ledger',
     label: 'Transactions',
-    title: 'Income, expenses, and private receipts',
-    summary: 'Attach receipt images or PDFs privately to any entry and filter paid versus unpaid activity in seconds.',
+    nav: 'Transactions',
+    title: 'Income, expenses, and receipts',
+    summary: 'Filter paid and unpaid entries in seconds and keep optional receipt images or PDFs alongside each record.',
   },
   {
     id: 'budgets',
     label: 'Budgets',
-    title: 'Category spending limits that update live',
-    summary: 'See spent, remaining, and percentage used for each category, excluding unpaid bills until settled.',
+    nav: 'Budgets',
+    title: 'Category spending limits updated live',
+    summary: 'See spent, remaining, and percentage used for each category, counting only settled expenses.',
   },
   {
     id: 'deliveries',
     label: 'Deliveries',
-    title: 'Manual Shopee and TikTok Shop parcel tracker',
-    summary: 'Follow every order from ordered to delivered with expected arrival dates, kept separate from posted expenses.',
+    nav: 'Deliveries',
+    title: 'Shopee and TikTok Shop parcel tracker',
+    summary: 'Follow every order from ordered to delivered with expected arrival dates, separate from posted expenses.',
   },
 ];
 
 const SIDEBAR_ITEMS = [
   'Dashboard',
+  'Reports',
   'Transactions',
   'Income',
   'Expenses',
   'Transfers',
   'Upcoming',
   'Budgets',
-  'Reports',
-  'Deliveries',
   'Accounts',
   'Loans',
+  'Deliveries',
 ];
 
-function DesktopSlideContent({ slide }: { slide: SlideId }) {
+function usePreviewComputed() {
   const range = useMemo(() => resolveDateRange('monthly', undefined, undefined, PREVIEW_TODAY), []);
   const metrics = useMemo(
     () =>
@@ -96,59 +115,88 @@ function DesktopSlideContent({ slide }: { slide: SlideId }) {
     () => computeBudgetProgress(PREVIEW_BUDGETS, PREVIEW_TRANSACTIONS, PREVIEW_CATEGORIES, PREVIEW_TODAY),
     [],
   );
+  const balances = useMemo(
+    () => computeAccountBalances(PREVIEW_ACCOUNTS, PREVIEW_TRANSACTIONS, PREVIEW_TRANSFERS),
+    [],
+  );
   const catMap = useMemo(() => new Map(PREVIEW_CATEGORIES.map((c) => [c.id, c.name])), []);
   const accMap = useMemo(() => new Map(PREVIEW_ACCOUNTS.map((a) => [a.id, a.name])), []);
+  return { metrics, budgets, balances, catMap, accMap };
+}
+
+function DesktopSlide({ slide }: { slide: SlideId }) {
+  const { metrics, budgets, balances, catMap, accMap } = usePreviewComputed();
 
   if (slide === 'overview') {
     return (
       <div className="space-y-4">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-end justify-between gap-2">
           <div>
-            <p className="text-sm font-semibold text-[#161A18] dark:text-[#F2F0EA]">Dashboard</p>
-            <p className="text-[11px] text-[#6B7570] dark:text-[#8B948F]">December 2026 · Illustrative preview</p>
+            <p className="text-[10px] text-kk-muted">Wednesday, December 16, 2026</p>
+            <p className="font-display text-base font-medium tracking-[-0.02em] text-kk-ink">
+              Good morning, Nicole.
+            </p>
           </div>
-          <span className="text-[11px] font-medium text-[#0F6A4B] dark:text-[#3ECF9B]">Synced</span>
+          <span className="text-[11px] font-medium text-kk-positive">Synced</span>
         </div>
 
         <div className="grid grid-cols-2 gap-2.5 xl:grid-cols-4">
           {[
-            { label: 'Available balance', val: formatCurrency(metrics.totalAvailableBalanceCentavos), note: '5 accounts', primary: true },
-            { label: 'Projected remaining', val: formatCurrency(metrics.projectedRemainingBalanceCentavos), note: 'After open bills' },
-            { label: 'Total income', val: formatCurrency(metrics.totalIncomeCentavos), note: 'This month', tone: 'text-[#0F6A4B] dark:text-[#3ECF9B]' },
-            { label: 'Actual expenses', val: formatCurrency(metrics.totalActualExpensesCentavos), note: `${formatCurrency(metrics.unpaidExpensesCentavos)} unpaid` },
+            {
+              label: 'Available balance',
+              val: formatCurrency(metrics.totalAvailableBalanceCentavos),
+              note: '5 active accounts',
+              hero: true,
+            },
+            {
+              label: 'Projected remaining',
+              val: formatCurrency(metrics.projectedRemainingBalanceCentavos),
+              note: 'After open bills',
+            },
+            {
+              label: 'Total income',
+              val: formatCurrency(metrics.totalIncomeCentavos),
+              note: 'This month',
+              tone: 'text-kk-positive',
+            },
+            {
+              label: 'Actual expenses',
+              val: formatCurrency(metrics.totalActualExpensesCentavos),
+              note: `${formatCurrency(metrics.unpaidExpensesCentavos)} unpaid`,
+            },
           ].map((m) => (
             <div
               key={m.label}
-              className={`rounded-xl border px-3 py-2.5 ${
-                m.primary
-                  ? 'border-[#CBE2D8] bg-[#F1F8F5] dark:border-[#214738] dark:bg-[#172B23]'
-                  : 'border-[#E6E2D8] bg-[#FAF9F5] dark:border-[#29302C] dark:bg-[#191D1B]'
+              className={`rounded-[14px] border px-3 py-2.5 ${
+                m.hero
+                  ? 'kk-card-glow border-kk-border-strong'
+                  : 'border-kk-border bg-kk-bg/60'
               }`}
             >
-              <p className="text-[10px] text-[#5C6660] dark:text-[#9DA6A1]">{m.label}</p>
-              <p className={`mt-1 truncate text-sm font-semibold tabular-nums ${m.tone ?? 'text-[#161A18] dark:text-[#F2F0EA]'}`}>
+              <p className="text-[10px] text-kk-muted">{m.label}</p>
+              <p className={`mt-1 truncate font-display text-[15px] font-medium tracking-tight tabular-nums ${m.tone ?? 'text-kk-ink'}`}>
                 {m.val}
               </p>
-              <p className="mt-0.5 truncate text-[10px] text-[#6B7570] dark:text-[#8B948F] tabular-nums">{m.note}</p>
+              <p className="mt-0.5 truncate text-[10px] tabular-nums text-kk-muted-2">{m.note}</p>
             </div>
           ))}
         </div>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-5">
           <div className="sm:col-span-3">
-            <p className="mb-2 text-xs font-semibold text-[#161A18] dark:text-[#F2F0EA]">Recent activity</p>
-            <div className="divide-y divide-[#ECE8DE] dark:divide-[#282F2B]">
+            <p className="mb-1.5 text-xs font-medium text-kk-ink">Recent activity</p>
+            <div className="divide-y divide-kk-divider">
               {PREVIEW_TRANSACTIONS.slice(0, 4).map((tx) => (
                 <div key={tx.id} className="flex items-center justify-between gap-2 py-2">
                   <div className="min-w-0">
-                    <p className="truncate text-xs font-medium text-[#161A18] dark:text-[#F2F0EA]">{tx.title}</p>
-                    <p className="truncate text-[10px] text-[#6B7570] dark:text-[#8B948F]">
+                    <p className="truncate text-xs font-medium text-kk-ink">{tx.title}</p>
+                    <p className="truncate text-[10px] text-kk-muted">
                       {catMap.get(tx.categoryId ?? '')} · {accMap.get(tx.accountId ?? '')} · {formatDisplayDate(tx.transactionDate)}
                     </p>
                   </div>
                   <span
-                    className={`shrink-0 text-xs font-semibold tabular-nums ${
-                      tx.kind === 'income' ? 'text-[#0F6A4B] dark:text-[#3ECF9B]' : 'text-[#161A18] dark:text-[#F2F0EA]'
+                    className={`shrink-0 text-xs font-medium tabular-nums ${
+                      tx.kind === 'income' ? 'text-kk-positive' : 'text-kk-ink'
                     }`}
                   >
                     {formatCurrency(tx.kind === 'income' ? tx.amountCentavos : -tx.amountCentavos, 'PHP', { showSign: true })}
@@ -159,24 +207,27 @@ function DesktopSlideContent({ slide }: { slide: SlideId }) {
           </div>
 
           <div className="sm:col-span-2">
-            <p className="mb-2 text-xs font-semibold text-[#161A18] dark:text-[#F2F0EA]">Upcoming obligations</p>
-            <div className="divide-y divide-[#ECE8DE] dark:divide-[#282F2B]">
-              {PREVIEW_UPCOMING.map((u) => (
-                <div key={u.id} className="py-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="truncate text-xs font-medium text-[#161A18] dark:text-[#F2F0EA]">{u.description}</p>
-                    <span className="text-xs font-semibold tabular-nums text-[#161A18] dark:text-[#F2F0EA]">
-                      {formatCurrency(u.amountCentavos)}
-                    </span>
+            <p className="mb-1.5 text-xs font-medium text-kk-ink">Top budgets</p>
+            <div className="space-y-3 pt-1">
+              {budgets.slice(0, 3).map((b) => {
+                const pct = Math.min(100, Math.round(b.percentUsed));
+                return (
+                  <div key={b.budget.id}>
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="truncate font-medium text-kk-ink-2">{b.categoryName}</span>
+                      <span className="shrink-0 tabular-nums text-kk-muted">{pct}%</span>
+                    </div>
+                    <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-kk-track">
+                      <div
+                        className={`h-full rounded-full ${
+                          b.percentUsed >= 100 ? 'bg-kk-danger' : b.percentUsed >= 80 ? 'bg-kk-warning' : 'bg-kk-accent'
+                        }`}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
                   </div>
-                  <p className="mt-0.5 text-[10px] text-[#6B7570] dark:text-[#8B948F]">
-                    Due {formatDisplayDate(u.dueDate)} · Scheduled
-                  </p>
-                </div>
-              ))}
-              <div className="pt-2.5 text-[10px] text-[#5C6660] dark:text-[#9DA6A1] tabular-nums">
-                Transfers moved separately: {formatCurrency(metrics.totalTransfersCentavos)}
-              </div>
+                );
+              })}
             </div>
           </div>
         </div>
@@ -186,32 +237,34 @@ function DesktopSlideContent({ slide }: { slide: SlideId }) {
 
   if (slide === 'accounts') {
     return (
-      <div className="space-y-4">
-        <div className="flex items-center justify-between">
+      <div className="space-y-3">
+        <div className="flex items-end justify-between">
           <div>
-            <p className="text-sm font-semibold text-[#161A18] dark:text-[#F2F0EA]">Accounts</p>
-            <p className="text-[11px] text-[#6B7570] dark:text-[#8B948F]">Total available · {formatCurrency(metrics.totalAvailableBalanceCentavos)}</p>
+            <p className="font-display text-base font-medium text-kk-ink">Accounts</p>
+            <p className="text-[11px] text-kk-muted">
+              Combined total · {formatCurrency(metrics.totalAvailableBalanceCentavos)}
+            </p>
           </div>
-          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#255A6B] dark:text-[#7EC4D4]">
-            <ArrowLeftRight className="h-3 w-3" aria-hidden="true" />
-            2 transfers this month
-          </span>
         </div>
-        <div className="divide-y divide-[#ECE8DE] dark:divide-[#282F2B]">
-          {PREVIEW_ACCOUNTS.map((acc) => (
-            <div key={acc.id} className="flex items-center justify-between gap-3 py-2.5">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {PREVIEW_ACCOUNTS.slice(0, 4).map((acc) => (
+            <div key={acc.id} className="flex items-center justify-between gap-3 rounded-[14px] border border-kk-border bg-kk-bg/50 px-3 py-2.5">
               <div className="flex min-w-0 items-center gap-2.5">
                 <InstitutionMonogram institution={acc.institution} name={acc.name} color={acc.color} size="sm" />
                 <div className="min-w-0">
-                  <p className="truncate text-xs font-medium text-[#161A18] dark:text-[#F2F0EA]">{acc.name}</p>
-                  <p className="truncate text-[10px] text-[#6B7570] dark:text-[#8B948F]">{acc.institution}</p>
+                  <p className="truncate text-xs font-medium text-kk-ink">{acc.name}</p>
+                  <p className="truncate text-[10px] text-kk-muted">{acc.institution}</p>
                 </div>
               </div>
-              <p className="shrink-0 text-xs font-semibold tabular-nums text-[#161A18] dark:text-[#F2F0EA]">
-                {formatCurrency(metrics.accountBalances.get(acc.id) ?? 0)}
+              <p className="shrink-0 text-xs font-medium tabular-nums text-kk-ink">
+                {formatCurrency(balances.get(acc.id) ?? acc.openingBalanceCentavos)}
               </p>
             </div>
           ))}
+        </div>
+        <div className="flex items-center gap-2 border-t border-kk-divider pt-2.5 text-[11px] text-kk-muted">
+          <ArrowLeftRight className="h-3.5 w-3.5 text-kk-accent" aria-hidden="true" />
+          Internal transfers move funds between accounts without inflating income or expenses.
         </div>
       </div>
     );
@@ -220,38 +273,24 @@ function DesktopSlideContent({ slide }: { slide: SlideId }) {
   if (slide === 'ledger') {
     return (
       <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <div>
-            <p className="text-sm font-semibold text-[#161A18] dark:text-[#F2F0EA]">Transactions</p>
-            <p className="text-[11px] text-[#6B7570] dark:text-[#8B948F]">Income and expenses with payment status</p>
-          </div>
-          <span className="text-[11px] text-[#6B7570] dark:text-[#8B948F]">6 entries</span>
+        <div>
+          <p className="font-display text-base font-medium text-kk-ink">Transactions</p>
+          <p className="text-[11px] text-kk-muted">All paid and unpaid entries · Illustrative sample</p>
         </div>
-        <div className="divide-y divide-[#ECE8DE] dark:divide-[#282F2B]">
-          {PREVIEW_TRANSACTIONS.map((tx) => (
+        <div className="divide-y divide-kk-divider">
+          {PREVIEW_TRANSACTIONS.slice(0, 5).map((tx) => (
             <div key={tx.id} className="flex items-center justify-between gap-3 py-2">
               <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <p className="truncate text-xs font-medium text-[#161A18] dark:text-[#F2F0EA]">{tx.title}</p>
-                  {tx.attachment && (
-                    <span className="inline-flex items-center gap-0.5 text-[10px] font-medium text-[#0F6A4B] dark:text-[#3ECF9B]">
-                      <Paperclip className="h-2.5 w-2.5" aria-hidden="true" />
-                      Receipt
-                    </span>
-                  )}
+                <div className="flex items-center gap-1.5">
+                  <p className="truncate text-xs font-medium text-kk-ink">{tx.title}</p>
+                  {tx.attachment && <Paperclip className="h-3 w-3 shrink-0 text-kk-muted" aria-hidden="true" />}
                 </div>
-                <p className="truncate text-[10px] text-[#6B7570] dark:text-[#8B948F]">
+                <p className="truncate text-[10px] text-kk-muted">
                   {catMap.get(tx.categoryId ?? '')} · {accMap.get(tx.accountId ?? '')} ·{' '}
-                  <span className={tx.paymentStatus === 'unpaid' ? 'font-medium text-[#A15007] dark:text-[#FBBF24]' : ''}>
-                    {tx.paymentStatus === 'paid' ? 'Paid' : 'Unpaid'}
-                  </span>
+                  {tx.paymentStatus === 'paid' ? 'Paid' : 'Unpaid'}
                 </p>
               </div>
-              <span
-                className={`shrink-0 text-xs font-semibold tabular-nums ${
-                  tx.kind === 'income' ? 'text-[#0F6A4B] dark:text-[#3ECF9B]' : 'text-[#161A18] dark:text-[#F2F0EA]'
-                }`}
-              >
+              <span className={`shrink-0 text-xs font-medium tabular-nums ${tx.kind === 'income' ? 'text-kk-positive' : 'text-kk-ink'}`}>
                 {formatCurrency(tx.kind === 'income' ? tx.amountCentavos : -tx.amountCentavos, 'PHP', { showSign: true })}
               </span>
             </div>
@@ -263,74 +302,59 @@ function DesktopSlideContent({ slide }: { slide: SlideId }) {
 
   if (slide === 'budgets') {
     return (
-      <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <p className="text-sm font-semibold text-[#161A18] dark:text-[#F2F0EA]">Monthly budgets</p>
-            <p className="text-[11px] text-[#6B7570] dark:text-[#8B948F]">December 2026 · Paid expenses only</p>
-          </div>
-          <span className="text-[11px] font-medium text-[#A15007] dark:text-[#FBBF24]">1 approaching limit</span>
+      <div className="space-y-3">
+        <div>
+          <p className="font-display text-base font-medium text-kk-ink">Budgets</p>
+          <p className="text-[11px] text-kk-muted">Monthly spending envelopes</p>
         </div>
         <div className="space-y-3.5">
-          {budgets.map((b) => (
-            <div key={b.budget.id} className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-[#161A18] dark:text-[#F2F0EA]">{b.categoryName}</span>
-                <span className="tabular-nums text-[#5C6660] dark:text-[#9DA6A1]">
-                  {formatCurrency(b.spentCentavos)} / {formatCurrency(b.budget.amountCentavos)} ({b.percentUsed}%)
-                </span>
+          {budgets.slice(0, 4).map((b) => {
+            const pct = Math.min(100, Math.round(b.percentUsed));
+            return (
+              <div key={b.budget.id}>
+                <div className="flex items-baseline justify-between gap-2 text-xs">
+                  <span className="font-medium text-kk-ink">{b.categoryName}</span>
+                  <span className="tabular-nums text-kk-muted">
+                    {formatCurrency(b.spentCentavos)} / {formatCurrency(b.budget.amountCentavos)}
+                  </span>
+                </div>
+                <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-kk-track">
+                  <div
+                    className={`h-full rounded-full ${
+                      b.percentUsed >= 100 ? 'bg-kk-danger' : b.percentUsed >= 80 ? 'bg-kk-warning' : 'bg-kk-accent'
+                    }`}
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
               </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-[#ECE8DF] dark:bg-[#262C29]">
-                <div
-                  className={`h-full rounded-full transition-all duration-300 ${
-                    b.status === 'exceeded'
-                      ? 'bg-[#B91C1C]'
-                      : b.status === 'warning'
-                        ? 'bg-[#D97706]'
-                        : 'bg-[#0F6A4B] dark:bg-[#2BB684]'
-                  }`}
-                  style={{ width: `${Math.min(100, b.percentUsed)}%` }}
-                />
-              </div>
-              <p className="text-[10px] text-[#6B7570] dark:text-[#8B948F] tabular-nums">
-                {formatCurrency(b.remainingCentavos)} remaining
-                {b.status === 'warning' ? ' · Approaching limit' : ''}
-              </p>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     );
   }
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <div>
-          <p className="text-sm font-semibold text-[#161A18] dark:text-[#F2F0EA]">Delivery tracker</p>
-          <p className="text-[11px] text-[#6B7570] dark:text-[#8B948F]">Manual tracking · Shopee and TikTok Shop</p>
-        </div>
-        <span className="text-[11px] font-medium text-[#255A6B] dark:text-[#7EC4D4]">2 in transit</span>
+    <div className="space-y-3">
+      <div>
+        <p className="font-display text-base font-medium text-kk-ink">Delivery tracker</p>
+        <p className="text-[11px] text-kk-muted">Shopee &amp; TikTok Shop parcels</p>
       </div>
-      <div className="divide-y divide-[#ECE8DE] dark:divide-[#282F2B]">
-        {PREVIEW_DELIVERIES.map((d) => {
+      <div className="divide-y divide-kk-divider">
+        {PREVIEW_DELIVERIES.slice(0, 4).map((d) => {
           const meta = DELIVERY_STATUS_META[d.status];
+          const tone = meta.tone === 'success' ? 'positive' : meta.tone;
           return (
-            <div key={d.id} className="flex items-center justify-between gap-3 py-3">
+            <div key={d.id} className="flex items-center justify-between gap-3 py-2.5">
               <div className="min-w-0">
-                <p className="truncate text-xs font-medium text-[#161A18] dark:text-[#F2F0EA]">{d.productName}</p>
-                <p className="mt-0.5 truncate text-[10px] text-[#6B7570] dark:text-[#8B948F]">
-                  {d.platform} · {d.orderRef} ·{' '}
-                  {d.actualArrivalDate
-                    ? `Received ${formatDisplayDate(d.actualArrivalDate)}`
-                    : `ETA ${formatDisplayDate(d.expectedArrivalDate)}`}
+                <p className="truncate text-xs font-medium text-kk-ink">{d.productName}</p>
+                <p className="truncate text-[10px] text-kk-muted">
+                  {d.platform} · {d.expectedArrivalDate ? `ETA ${formatDisplayDate(d.expectedArrivalDate)}` : 'No ETA'}
                 </p>
               </div>
               <div className="shrink-0 text-right">
-                <p className="text-xs font-semibold tabular-nums text-[#161A18] dark:text-[#F2F0EA]">
-                  {formatCurrency(d.amountCentavos)}
-                </p>
-                <StatusText tone={meta.tone === 'success' ? 'positive' : meta.tone} className="text-[10px]">
+                <p className="text-xs font-medium tabular-nums text-kk-ink">{formatCurrency(d.amountCentavos)}</p>
+                <StatusText tone={tone} className="text-[10px]">
                   {meta.label}
                 </StatusText>
               </div>
@@ -342,236 +366,118 @@ function DesktopSlideContent({ slide }: { slide: SlideId }) {
   );
 }
 
-function MobileIPhoneScreen({ slide }: { slide: SlideId }) {
-  const range = useMemo(() => resolveDateRange('monthly', undefined, undefined, PREVIEW_TODAY), []);
-  const metrics = useMemo(
-    () =>
-      computeDashboardMetrics(
-        {
-          accounts: PREVIEW_ACCOUNTS,
-          transactions: PREVIEW_TRANSACTIONS,
-          transfers: PREVIEW_TRANSFERS,
-          upcomingExpenses: PREVIEW_UPCOMING,
-          loans: PREVIEW_LOANS,
-          loanRepayments: PREVIEW_REPAYMENTS,
-          deliveries: PREVIEW_DELIVERIES,
-        },
-        range,
-        PREVIEW_TODAY,
-      ),
-    [range],
-  );
-  const budgets = useMemo(
-    () => computeBudgetProgress(PREVIEW_BUDGETS, PREVIEW_TRANSACTIONS, PREVIEW_CATEGORIES, PREVIEW_TODAY),
-    [],
-  );
-
+function MobileMockup() {
+  const { metrics, balances } = usePreviewComputed();
   return (
-    <div className="flex h-full flex-col bg-[#F6F4EE] text-[#161A18] dark:bg-[#161918] dark:text-[#F2F0EA]">
-      {/* iOS status bar */}
-      <div className="flex items-center justify-between px-5 pt-3 pb-2 text-[10px] font-semibold">
-        <span>9:41</span>
-        <div className="h-[18px] w-[68px] rounded-full bg-[#111312]" aria-hidden="true" />
-        <div className="flex items-center gap-1" aria-hidden="true">
-          <span className="inline-block h-2 w-3 rounded-[2px] border border-current p-[1px]">
-            <span className="block h-full w-full bg-current" />
+    <div className="mx-auto w-[238px] rounded-[40px] border border-kk-border-strong bg-kk-surface p-2.5 kk-shadow-lg">
+      <div className="overflow-hidden rounded-[31px] border border-kk-border bg-kk-bg">
+        {/* iOS status bar + Dynamic Island */}
+        <div className="flex items-center justify-between px-4 pt-2 pb-1.5 text-[10px] font-medium text-kk-ink">
+          <span className="tabular-nums">9:41</span>
+          <span className="h-[18px] w-[62px] rounded-full bg-black" aria-hidden="true" />
+          <span className="flex items-center gap-1">
+            <Signal className="h-2.5 w-2.5" aria-hidden="true" />
+            <Wifi className="h-2.5 w-2.5" aria-hidden="true" />
           </span>
         </div>
-      </div>
 
-      {/* App bar */}
-      <div className="flex items-center justify-between px-4 pb-2.5 pt-1">
-        <div className="flex items-center gap-1.5">
-          <BrandMark size="sm" className="!h-5 !w-5" />
-          <span className="text-xs font-semibold tracking-tight">KwartaKo</span>
-        </div>
-        <span className="text-[10px] text-[#0F6A4B] dark:text-[#3ECF9B]">Dec 2026</span>
-      </div>
+        <div className="space-y-3 px-3 pb-3 pt-1">
+          <div>
+            <p className="text-[9px] text-kk-muted">Good morning, Nicole.</p>
+            <p className="font-display text-[13px] font-medium tracking-tight text-kk-ink">Your overview</p>
+          </div>
 
-      {/* Screen body */}
-      <div className="flex-1 overflow-hidden px-3.5 pb-2">
-        {slide === 'overview' && (
-          <div className="space-y-2.5">
-            <div className="rounded-2xl bg-[#0F6A4B] p-3.5 text-white dark:bg-[#126E4D]">
-              <p className="text-[10px] text-white/80">Total available balance</p>
-              <p className="mt-0.5 text-xl font-semibold tracking-tight tabular-nums">
-                {formatCurrency(metrics.totalAvailableBalanceCentavos)}
-              </p>
-              <div className="mt-2.5 flex items-center justify-between border-t border-white/15 pt-2 text-[10px]">
-                <span className="text-white/80">Projected</span>
-                <span className="font-medium tabular-nums">
-                  {formatCurrency(metrics.projectedRemainingBalanceCentavos)}
-                </span>
-              </div>
+          {/* Apple Wallet-inspired balance pass */}
+          <div className="rounded-[18px] bg-gradient-to-br from-[#0F172A] via-[#13213C] to-[#0B1220] p-3.5 text-white">
+            <div className="flex items-center justify-between text-[9px] text-white/70">
+              <span>Available balance</span>
+              <span>PHP</span>
             </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div className="rounded-xl border border-[#E4E0D5] bg-white p-2.5 dark:border-[#2B312E] dark:bg-[#1D211F]">
-                <p className="text-[9px] text-[#6B7570] dark:text-[#8B948F]">Income</p>
-                <p className="mt-0.5 text-xs font-semibold tabular-nums text-[#0F6A4B] dark:text-[#3ECF9B]">
-                  {formatCurrency(metrics.totalIncomeCentavos, 'PHP', { hideDecimals: true })}
-                </p>
-              </div>
-              <div className="rounded-xl border border-[#E4E0D5] bg-white p-2.5 dark:border-[#2B312E] dark:bg-[#1D211F]">
-                <p className="text-[9px] text-[#6B7570] dark:text-[#8B948F]">Paid expenses</p>
-                <p className="mt-0.5 text-xs font-semibold tabular-nums">
-                  {formatCurrency(metrics.totalActualExpensesCentavos, 'PHP', { hideDecimals: true })}
-                </p>
-              </div>
-            </div>
-            <div className="rounded-xl border border-[#E4E0D5] bg-white px-3 py-2 dark:border-[#2B312E] dark:bg-[#1D211F]">
-              <p className="mb-1 text-[10px] font-semibold">Recent</p>
-              {PREVIEW_TRANSACTIONS.slice(0, 3).map((tx) => (
-                <div key={tx.id} className="flex items-center justify-between gap-2 border-t border-[#EFECE4] py-1.5 text-[10px] first:border-t-0 dark:border-[#282F2B]">
-                  <span className="truncate">{tx.title}</span>
-                  <span className={`shrink-0 font-medium tabular-nums ${tx.kind === 'income' ? 'text-[#0F6A4B] dark:text-[#3ECF9B]' : ''}`}>
-                    {formatCurrency(tx.kind === 'income' ? tx.amountCentavos : -tx.amountCentavos, 'PHP', { showSign: true, hideDecimals: true })}
+            <p className="mt-1.5 font-display text-[19px] font-medium tracking-tight tabular-nums">
+              {formatCurrency(metrics.totalAvailableBalanceCentavos)}
+            </p>
+            <p className="mt-2 text-[9px] text-white/65 tabular-nums">
+              Projected {formatCurrency(metrics.projectedRemainingBalanceCentavos)}
+            </p>
+          </div>
+
+          <div className="rounded-[14px] border border-kk-border bg-kk-surface px-2.5 py-2">
+            <p className="mb-1.5 text-[9.5px] font-medium text-kk-muted">Accounts</p>
+            <div className="divide-y divide-kk-divider">
+              {PREVIEW_ACCOUNTS.slice(0, 3).map((acc) => (
+                <div key={acc.id} className="flex items-center justify-between gap-2 py-1.5">
+                  <span className="truncate text-[10px] font-medium text-kk-ink">{acc.name}</span>
+                  <span className="shrink-0 text-[10px] tabular-nums text-kk-muted">
+                    {formatCurrency(balances.get(acc.id) ?? acc.openingBalanceCentavos)}
                   </span>
                 </div>
               ))}
             </div>
           </div>
-        )}
-
-        {slide === 'accounts' && (
-          <div className="space-y-2">
-            <p className="text-[11px] font-semibold">Accounts</p>
-            {PREVIEW_ACCOUNTS.slice(0, 4).map((acc) => (
-              <div key={acc.id} className="flex items-center justify-between rounded-xl border border-[#E4E0D5] bg-white px-2.5 py-2 dark:border-[#2B312E] dark:bg-[#1D211F]">
-                <div className="flex min-w-0 items-center gap-2">
-                  <InstitutionMonogram institution={acc.institution} size="sm" />
-                  <div className="min-w-0">
-                    <p className="truncate text-[10px] font-medium">{acc.name}</p>
-                    <p className="text-[9px] text-[#6B7570] dark:text-[#8B948F]">{acc.institution}</p>
-                  </div>
-                </div>
-                <span className="text-[10px] font-semibold tabular-nums">
-                  {formatCurrency(metrics.accountBalances.get(acc.id) ?? 0, 'PHP', { hideDecimals: true })}
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {slide === 'ledger' && (
-          <div className="space-y-1.5">
-            <p className="text-[11px] font-semibold">Transactions</p>
-            <div className="divide-y divide-[#EFECE4] rounded-xl border border-[#E4E0D5] bg-white px-2.5 dark:divide-[#282F2B] dark:border-[#2B312E] dark:bg-[#1D211F]">
-              {PREVIEW_TRANSACTIONS.slice(0, 5).map((tx) => (
-                <div key={tx.id} className="flex items-center justify-between gap-2 py-2">
-                  <div className="min-w-0">
-                    <p className="truncate text-[10px] font-medium">{tx.title}</p>
-                    <p className="text-[9px] text-[#6B7570] dark:text-[#8B948F]">
-                      {tx.paymentStatus === 'paid' ? 'Paid' : 'Unpaid'}
-                      {tx.attachment ? ' · Receipt' : ''}
-                    </p>
-                  </div>
-                  <span className={`shrink-0 text-[10px] font-semibold tabular-nums ${tx.kind === 'income' ? 'text-[#0F6A4B] dark:text-[#3ECF9B]' : ''}`}>
-                    {formatCurrency(tx.kind === 'income' ? tx.amountCentavos : -tx.amountCentavos, 'PHP', { showSign: true, hideDecimals: true })}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {slide === 'budgets' && (
-          <div className="space-y-2.5">
-            <p className="text-[11px] font-semibold">Budgets</p>
-            {budgets.map((b) => (
-              <div key={b.budget.id} className="rounded-xl border border-[#E4E0D5] bg-white p-2.5 dark:border-[#2B312E] dark:bg-[#1D211F]">
-                <div className="flex items-center justify-between text-[10px]">
-                  <span className="font-medium">{b.categoryName}</span>
-                  <span className="tabular-nums font-semibold">{b.percentUsed}%</span>
-                </div>
-                <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#ECE8DF] dark:bg-[#262C29]">
-                  <div
-                    className={`h-full rounded-full ${b.status === 'warning' ? 'bg-[#D97706]' : 'bg-[#0F6A4B] dark:bg-[#2BB684]'}`}
-                    style={{ width: `${Math.min(100, b.percentUsed)}%` }}
-                  />
-                </div>
-                <p className="mt-1 text-[9px] text-[#6B7570] dark:text-[#8B948F] tabular-nums">
-                  {formatCurrency(b.remainingCentavos, 'PHP', { hideDecimals: true })} left
-                </p>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {slide === 'deliveries' && (
-          <div className="space-y-2">
-            <p className="text-[11px] font-semibold">Delivery tracker</p>
-            {PREVIEW_DELIVERIES.map((d) => (
-              <div key={d.id} className="rounded-xl border border-[#E4E0D5] bg-white p-2.5 dark:border-[#2B312E] dark:bg-[#1D211F]">
-                <p className="truncate text-[10px] font-medium">{d.productName}</p>
-                <div className="mt-1 flex items-center justify-between text-[9px] text-[#6B7570] dark:text-[#8B948F]">
-                  <span>{d.platform}</span>
-                  <span className="font-medium text-[#0F6A4B] dark:text-[#3ECF9B]">
-                    {DELIVERY_STATUS_META[d.status].label}
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* Bottom tab bar + home indicator */}
-      <div className="border-t border-[#E4E0D5] bg-white/95 px-3 pt-1.5 pb-1.5 dark:border-[#2B312E] dark:bg-[#1A1E1C]/95">
-        <div className="grid grid-cols-4 text-center text-[8px] font-medium text-[#6B7570] dark:text-[#8B948F]">
-          <span className={slide === 'overview' ? 'text-[#0F6A4B] dark:text-[#3ECF9B]' : ''}>Home</span>
-          <span className={slide === 'ledger' ? 'text-[#0F6A4B] dark:text-[#3ECF9B]' : ''}>Ledger</span>
-          <span className={slide === 'accounts' ? 'text-[#0F6A4B] dark:text-[#3ECF9B]' : ''}>Accounts</span>
-          <span className={slide === 'deliveries' ? 'text-[#0F6A4B] dark:text-[#3ECF9B]' : ''}>Parcels</span>
         </div>
-        <div className="mx-auto mt-1.5 h-1 w-20 rounded-full bg-[#161A18]/25 dark:bg-[#F2F0EA]/25" aria-hidden="true" />
+
+        {/* Mini iOS tab bar */}
+        <div className="border-t border-kk-border bg-kk-surface/90 px-4 py-2">
+          <div className="flex items-center justify-between text-kk-muted">
+            <LayoutDashboard className="h-3.5 w-3.5 text-kk-accent" aria-hidden="true" />
+            <ListOrdered className="h-3.5 w-3.5" aria-hidden="true" />
+            <CreditCard className="h-3.5 w-3.5" aria-hidden="true" />
+            <Package className="h-3.5 w-3.5" aria-hidden="true" />
+          </div>
+          <div className="mx-auto mt-2 h-[3px] w-16 rounded-full bg-kk-ink/25" aria-hidden="true" />
+        </div>
       </div>
     </div>
   );
 }
 
 export function LandingPreview() {
-  const [activeIndex, setActiveIndex] = useState(0);
-  const [paused, setPaused] = useState(false);
+  const [index, setIndex] = useState(0);
+  const [playing, setPlaying] = useState(true);
 
   useEffect(() => {
-    const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (paused || prefersReduced) return;
+    if (!playing) return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    if (mq.matches) return;
     const timer = window.setInterval(() => {
-      setActiveIndex((i) => (i + 1) % SLIDES.length);
-    }, 5200);
+      setIndex((i) => (i + 1) % SLIDES.length);
+    }, 6000);
     return () => window.clearInterval(timer);
-  }, [paused]);
+  }, [playing]);
 
-  const current = SLIDES[activeIndex];
-  const activeSidebarLabel =
-    current.id === 'overview'
-      ? 'Dashboard'
-      : current.id === 'accounts'
-        ? 'Accounts'
-        : current.id === 'ledger'
-          ? 'Transactions'
-          : current.id === 'budgets'
-            ? 'Budgets'
-            : 'Deliveries';
+  const current = SLIDES[index];
+  const prev = () => {
+    setPlaying(false);
+    setIndex((i) => (i - 1 + SLIDES.length) % SLIDES.length);
+  };
+  const next = () => {
+    setPlaying(false);
+    setIndex((i) => (i + 1) % SLIDES.length);
+  };
 
   return (
-    <div className="mt-10 sm:mt-14">
-      {/* Interactive slide controls */}
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div role="tablist" aria-label="Application preview screens" className="flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl bg-[#ECE8DF] p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden dark:bg-[#232926]">
-          {SLIDES.map((s, idx) => {
-            const active = idx === activeIndex;
+    <div className="space-y-6">
+      {/* Controls bar */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div
+          role="tablist"
+          aria-label="Preview screens"
+          className="no-scrollbar inline-flex items-center gap-1 overflow-x-auto rounded-[12px] bg-kk-control p-1"
+        >
+          {SLIDES.map((s, i) => {
+            const active = i === index;
             return (
               <button
                 key={s.id}
-                role="tab"
                 type="button"
+                role="tab"
                 aria-selected={active}
-                onClick={() => setActiveIndex(idx)}
-                className={`whitespace-nowrap shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors duration-150 ${
-                  active
-                    ? 'bg-white text-[#161A18] shadow-xs dark:bg-[#171B19] dark:text-[#F2F0EA]'
-                    : 'text-[#525B56] hover:text-[#161A18] dark:text-[#9DA6A1] dark:hover:text-[#F2F0EA]'
+                onClick={() => {
+                  setPlaying(false);
+                  setIndex(i);
+                }}
+                className={`whitespace-nowrap shrink-0 rounded-[8px] px-3 py-1.5 text-xs font-medium transition-all ${
+                  active ? 'bg-kk-control-active text-kk-ink kk-shadow-sm' : 'text-kk-muted hover:text-kk-ink'
                 }`}
               >
                 {s.label}
@@ -583,93 +489,86 @@ export function LandingPreview() {
         <div className="flex items-center gap-1.5">
           <button
             type="button"
-            onClick={() => setActiveIndex((i) => (i - 1 + SLIDES.length) % SLIDES.length)}
-            aria-label="Previous preview slide"
-            className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#DDD8CB] bg-white text-[#3E4742] hover:bg-[#FAF9F5] dark:border-[#323A36] dark:bg-[#1E2220] dark:text-[#C5CCC8]"
+            onClick={() => setPlaying((p) => !p)}
+            aria-label={playing ? 'Pause preview rotation' : 'Play preview rotation'}
+            className="flex h-8 w-8 items-center justify-center rounded-full border border-kk-border bg-kk-surface text-kk-muted transition-colors hover:text-kk-ink"
+          >
+            {playing ? <Pause className="h-3.5 w-3.5" aria-hidden="true" /> : <Play className="h-3.5 w-3.5" aria-hidden="true" />}
+          </button>
+          <button
+            type="button"
+            onClick={prev}
+            aria-label="Previous preview screen"
+            className="flex h-8 w-8 items-center justify-center rounded-full border border-kk-border bg-kk-surface text-kk-muted transition-colors hover:text-kk-ink"
           >
             <ChevronLeft className="h-4 w-4" aria-hidden="true" />
           </button>
           <button
             type="button"
-            onClick={() => setPaused((p) => !p)}
-            aria-label={paused ? 'Play preview slideshow' : 'Pause preview slideshow'}
-            className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#DDD8CB] bg-white text-[#3E4742] hover:bg-[#FAF9F5] dark:border-[#323A36] dark:bg-[#1E2220] dark:text-[#C5CCC8]"
-          >
-            {paused ? <Play className="h-3.5 w-3.5" aria-hidden="true" /> : <Pause className="h-3.5 w-3.5" aria-hidden="true" />}
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveIndex((i) => (i + 1) % SLIDES.length)}
-            aria-label="Next preview slide"
-            className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#DDD8CB] bg-white text-[#3E4742] hover:bg-[#FAF9F5] dark:border-[#323A36] dark:bg-[#1E2220] dark:text-[#C5CCC8]"
+            onClick={next}
+            aria-label="Next preview screen"
+            className="flex h-8 w-8 items-center justify-center rounded-full border border-kk-border bg-kk-surface text-kk-muted transition-colors hover:text-kk-ink"
           >
             <ChevronRight className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
       </div>
 
-      {/* Desktop + proportionally accurate iPhone composite */}
-      <div className="relative mx-auto flex flex-col items-center gap-6 lg:grid lg:grid-cols-[minmax(0,1fr)_242px] lg:items-end lg:gap-6">
-        {/* Desktop application frame */}
-        <div className="w-full min-w-0 overflow-hidden rounded-2xl border border-[#DFDBD0] bg-white shadow-xl shadow-black/[0.04] dark:border-[#2C332F] dark:bg-[#1D211F] dark:shadow-black/30">
-          <div className="flex items-center justify-between border-b border-[#ECE8DE] bg-[#FAF9F5] px-4 py-2.5 dark:border-[#282F2B] dark:bg-[#181C1A]">
+      {/* Desktop + iPhone composition */}
+      <div className="relative grid grid-cols-1 items-center gap-8 lg:grid-cols-12">
+        {/* Desktop browser window */}
+        <div className="overflow-hidden rounded-[24px] border border-kk-border bg-kk-surface kk-shadow-lg lg:col-span-9">
+          <div className="flex items-center justify-between border-b border-kk-divider bg-kk-sidebar px-4 py-2.5">
             <div className="flex items-center gap-1.5" aria-hidden="true">
-              <span className="h-2.5 w-2.5 rounded-full bg-[#D8D3C7] dark:bg-[#363E3A]" />
-              <span className="h-2.5 w-2.5 rounded-full bg-[#D8D3C7] dark:bg-[#363E3A]" />
-              <span className="h-2.5 w-2.5 rounded-full bg-[#D8D3C7] dark:bg-[#363E3A]" />
+              <span className="h-2.5 w-2.5 rounded-full bg-kk-border-strong" />
+              <span className="h-2.5 w-2.5 rounded-full bg-kk-border-strong" />
+              <span className="h-2.5 w-2.5 rounded-full bg-kk-border-strong" />
             </div>
-            <span className="text-[11px] text-[#6B7570] dark:text-[#8B948F]">KwartaKo workspace preview</span>
-            <span className="w-10" aria-hidden="true" />
+            <span className="rounded-md bg-kk-surface-2 px-3 py-0.5 text-[10px] text-kk-muted">
+              kwartako · {current.label.toLowerCase()}
+            </span>
+            <span className="w-10 text-right text-[10px] text-kk-muted-2">Sample</span>
           </div>
 
-          <div className="grid min-h-[396px] grid-cols-1 md:grid-cols-[152px_minmax(0,1fr)]">
-            {/* Mini sidebar */}
-            <aside className="hidden border-r border-[#ECE8DE] bg-[#FAF9F5] p-3 dark:border-[#282F2B] dark:bg-[#191D1B] md:block">
+          <div className="grid min-h-[340px] grid-cols-1 md:grid-cols-12">
+            <div className="hidden border-r border-kk-divider bg-kk-sidebar/80 p-3 md:col-span-3 md:block">
               <div className="mb-3 flex items-center gap-2 px-2">
-                <BrandMark size="sm" className="!h-6 !w-6" />
-                <span className="text-xs font-semibold tracking-tight">KwartaKo</span>
+                <BrandMark size="sm" className="h-5 w-5" />
+                <span className="font-display text-xs font-medium text-kk-ink">KwartaKo</span>
               </div>
-              <ul className="space-y-0.5 text-[11px]">
-                {SIDEBAR_ITEMS.map((item) => (
-                  <li
-                    key={item}
-                    className={`rounded-lg px-2.5 py-1.5 font-medium ${
-                      item === activeSidebarLabel
-                        ? 'bg-[#EAF5F0] text-[#0B543B] dark:bg-[#18342A] dark:text-[#4ADEA8]'
-                        : 'text-[#5C6660] dark:text-[#96A09B]'
-                    }`}
-                  >
-                    {item}
-                  </li>
-                ))}
+              <ul className="space-y-0.5">
+                {SIDEBAR_ITEMS.map((item) => {
+                  const active = item === current.nav;
+                  return (
+                    <li
+                      key={item}
+                      className={`rounded-lg px-2 py-1 text-[11px] font-medium ${
+                        active ? 'bg-kk-accent-soft text-kk-accent-ink' : 'text-kk-muted'
+                      }`}
+                    >
+                      {item}
+                    </li>
+                  );
+                })}
               </ul>
-            </aside>
+            </div>
 
-            {/* Active slide content */}
-            <div key={current.id} className="kk-enter min-w-0 p-4 sm:p-5">
-              <DesktopSlideContent slide={current.id} />
+            <div className="p-5 sm:p-6 md:col-span-9">
+              <DesktopSlide slide={current.id} />
             </div>
           </div>
         </div>
 
-        {/* Proportionally accurate iPhone device frame (~1:2.05 aspect ratio, nested radii 42 - 8 = 34) */}
-        <div
-          aria-label={`Mobile preview: ${current.title}`}
-          className="w-[238px] shrink-0 rounded-[42px] border-[3px] border-[#3B403D] bg-[#1A1D1C] p-[8px] shadow-2xl shadow-black/20 dark:border-[#49514D] dark:bg-[#101211] lg:w-[242px]"
-          style={{ aspectRatio: '248 / 508' }}
-        >
-          <div className="h-full w-full overflow-hidden rounded-[34px] border border-black/15">
-            <div key={`m-${current.id}`} className="kk-enter h-full">
-              <MobileIPhoneScreen slide={current.id} />
-            </div>
-          </div>
+        {/* Floating iPhone frame */}
+        <div className="lg:col-span-3 lg:-ml-6">
+          <MobileMockup />
         </div>
       </div>
 
-      {/* Active slide explanation */}
-      <div className="mt-5 flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between">
-        <p className="text-sm font-semibold text-[#161A18] dark:text-[#F2F0EA]">{current.title}</p>
-        <p className="text-xs text-[#5C6660] dark:text-[#9DA6A1] sm:text-right">{current.summary}</p>
+      {/* Caption */}
+      <div className="flex flex-col gap-1 border-t border-kk-border pt-4 sm:flex-row sm:items-baseline sm:justify-between">
+        <p className="text-sm font-medium text-kk-ink">{current.title}</p>
+        <p className="max-w-xl text-xs leading-relaxed text-kk-muted">{current.summary}</p>
       </div>
     </div>
   );

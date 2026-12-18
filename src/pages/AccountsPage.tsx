@@ -47,7 +47,7 @@ export function AccountsPage() {
   const [name, setName] = useState('');
   const [accountType, setAccountType] = useState<AccountType>('bank');
   const [openingBalance, setOpeningBalance] = useState('0.00');
-  const [color, setColor] = useState('#0F6A4B');
+  const [color, setColor] = useState('#111318');
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -261,19 +261,19 @@ export function AccountsPage() {
 
       <Surface padding="md" className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <p className="text-xs text-[#6B7570] dark:text-[#8B948F]">Combined available balance</p>
-          <p className="mt-1 text-2xl font-semibold tabular-nums text-[#161A18] dark:text-[#F2F0EA]">
+          <p className="text-xs text-kk-muted">Combined available balance</p>
+          <p className="mt-1 text-2xl font-semibold tabular-nums text-kk-ink">
             {formatCurrency(totalBalance, currency)}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           {archivedCount > 0 && (
-            <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[#5C6660] dark:text-[#9DA6A1]">
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-kk-muted">
               <input
                 type="checkbox"
                 checked={showArchived}
                 onChange={(e) => setShowArchived(e.target.checked)}
-                className="h-4 w-4 rounded border-[#CFC9BA] accent-[#0F6A4B]"
+                className="h-4 w-4 rounded border-kk-border accent-kk-accent"
               />
               Show archived ({archivedCount})
             </label>
@@ -308,8 +308,8 @@ export function AccountsPage() {
                   >
                     <InstitutionMonogram institution={acc.institution} name={acc.name} color={acc.color} size="lg" />
                     <div className="min-w-0">
-                      <h2 className="truncate text-base font-semibold text-[#161A18] dark:text-[#F2F0EA]">{acc.name}</h2>
-                      <p className="truncate text-xs text-[#6B7570] dark:text-[#8B948F]">
+                      <h2 className="truncate text-base font-semibold text-kk-ink">{acc.name}</h2>
+                      <p className="truncate text-xs text-kk-muted">
                         {acc.institution} · {ACCOUNT_TYPE_LABELS[acc.accountType]}
                         {acc.isArchived ? ' · Archived' : ''}
                       </p>
@@ -320,7 +320,7 @@ export function AccountsPage() {
                       type="button"
                       onClick={() => openEdit(acc)}
                       aria-label={`Edit ${acc.name}`}
-                      className="flex h-8 w-8 items-center justify-center rounded-lg text-[#5C6660] hover:bg-[#EFECE4] hover:text-[#161A18] dark:text-[#9DA6A1] dark:hover:bg-[#292F2C]"
+                      className="flex h-8 w-8 items-center justify-center rounded-lg text-kk-muted hover:bg-kk-surface-2 hover:text-kk-ink"
                     >
                       <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
@@ -329,7 +329,7 @@ export function AccountsPage() {
                       onClick={() => void handleToggleArchive(acc)}
                       aria-label={acc.isArchived ? `Restore ${acc.name}` : `Archive ${acc.name}`}
                       title={acc.isArchived ? 'Restore account' : 'Archive account'}
-                      className="flex h-8 w-8 items-center justify-center rounded-lg text-[#5C6660] hover:bg-[#EFECE4] hover:text-[#161A18] dark:text-[#9DA6A1] dark:hover:bg-[#292F2C]"
+                      className="flex h-8 w-8 items-center justify-center rounded-lg text-kk-muted hover:bg-kk-surface-2 hover:text-kk-ink"
                     >
                       {acc.isArchived ? (
                         <ArchiveRestore className="h-3.5 w-3.5" aria-hidden="true" />
@@ -344,20 +344,20 @@ export function AccountsPage() {
                         setDeleteError(null);
                       }}
                       aria-label={`Delete ${acc.name}`}
-                      className="flex h-8 w-8 items-center justify-center rounded-lg text-[#5C6660] hover:bg-[#FCEAEA] hover:text-[#B91C1C] dark:text-[#9DA6A1] dark:hover:bg-[#3A1E1E] dark:hover:text-[#F87171]"
+                      className="flex h-8 w-8 items-center justify-center rounded-lg text-kk-muted hover:bg-kk-danger-soft hover:text-kk-danger "
                     >
                       <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
                   </div>
                 </div>
 
-                <div className="flex items-end justify-between gap-3 border-t border-[#ECE8DE] pt-3.5 dark:border-[#29302C]">
+                <div className="flex items-end justify-between gap-3 border-t border-kk-divider pt-3.5">
                   <div>
-                    <p className="text-[11px] text-[#6B7570] dark:text-[#8B948F]">Current balance</p>
+                    <p className="text-[11px] text-kk-muted">Current balance</p>
                     <p
                       className={`text-xl font-semibold tabular-nums ${
-                        currentBalance < 0 ? 'text-[#B91C1C] dark:text-[#F87171]' : 'text-[#161A18] dark:text-[#F2F0EA]'
-                      }`}
+ currentBalance < 0 ? 'text-kk-danger' : 'text-kk-ink'
+ }`}
                     >
                       {formatCurrency(currentBalance, currency)}
                     </p>
@@ -365,7 +365,7 @@ export function AccountsPage() {
                   <button
                     type="button"
                     onClick={() => setHistoryAccount(acc)}
-                    className="text-xs font-medium text-[#0F6A4B] hover:underline dark:text-[#3ECF9B]"
+                    className="text-xs font-medium text-kk-positive hover:underline"
                   >
                     View history
                   </button>
@@ -398,7 +398,7 @@ export function AccountsPage() {
           <FormError message={error} onRetry={error ? () => void handleSubmit() : undefined} />
 
           <div className="space-y-1.5">
-            <span className="block text-[13px] font-medium text-[#2E3632] dark:text-[#D5DBD7]">Institution preset</span>
+            <span className="block text-[13px] font-medium text-kk-ink-2">Institution preset</span>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               {INSTITUTION_PRESETS.map((preset) => {
                 const selected = presetId === preset.id;
@@ -408,10 +408,10 @@ export function AccountsPage() {
                     type="button"
                     onClick={() => selectPreset(preset.id)}
                     className={`flex items-center gap-2.5 rounded-xl border px-3 py-2 text-left text-xs font-medium transition-colors ${
-                      selected
-                        ? 'border-[#0F6A4B] bg-[#EAF5F0] text-[#0A4F37] dark:border-[#3ECF9B] dark:bg-[#173228] dark:text-[#6EE7B7]'
-                        : 'border-[#E4E0D5] bg-white text-[#2E3632] hover:bg-[#FAF9F5] dark:border-[#2E3531] dark:bg-[#171B19] dark:text-[#D5DBD7]'
-                    }`}
+ selected
+ ? 'border-kk-accent bg-kk-accent-soft text-kk-accent-ink'
+ : 'border-kk-border bg-kk-surface text-kk-ink-2 hover:bg-kk-surface-hover '
+ }`}
                   >
                     <InstitutionMonogram institution={preset.id} color={preset.bgColor} size="sm" />
                     <span className="truncate">{preset.name}</span>
@@ -488,7 +488,7 @@ export function AccountsPage() {
 
           {presetId === 'Custom' && (
             <div className="space-y-1.5">
-              <span className="block text-[13px] font-medium text-[#2E3632] dark:text-[#D5DBD7]">Badge color</span>
+              <span className="block text-[13px] font-medium text-kk-ink-2">Badge color</span>
               <div className="flex flex-wrap gap-2">
                 {CATEGORY_COLOR_SWATCHES.map((swatch) => (
                   <button
@@ -497,7 +497,7 @@ export function AccountsPage() {
                     aria-label={`Select color ${swatch}`}
                     onClick={() => setColor(swatch)}
                     className={`h-7 w-7 rounded-full transition-transform ${
-                      color === swatch ? 'scale-110 ring-2 ring-[#161A18] ring-offset-2 dark:ring-[#F2F0EA] dark:ring-offset-[#1D211F]' : ''
+                      color === swatch ? 'scale-110 ring-2 ring-kk-ink ring-offset-2 ' : ''
                     }`}
                     style={{ backgroundColor: swatch }}
                   />
@@ -540,28 +540,28 @@ export function AccountsPage() {
         footer={<Button onClick={() => setHistoryAccount(null)}>Close</Button>}
       >
         {historyRows.length === 0 ? (
-          <p className="py-8 text-center text-sm text-[#6B7570] dark:text-[#8B948F]">
+          <p className="py-8 text-center text-sm text-kk-muted">
             No transactions or transfers linked to this account yet.
           </p>
         ) : (
-          <ul className="divide-y divide-[#ECE8DE] dark:divide-[#29302C]">
+          <ul className="divide-y divide-kk-divider">
             {historyRows.map((row) => (
               <li key={row.id} className="flex items-center justify-between gap-3 py-3 text-sm">
                 <div className="min-w-0">
-                  <p className="truncate font-medium text-[#161A18] dark:text-[#F2F0EA]">{row.label}</p>
-                  <p className="text-xs text-[#6B7570] dark:text-[#8B948F] tabular-nums">
+                  <p className="truncate font-medium text-kk-ink">{row.label}</p>
+                  <p className="text-xs text-kk-muted tabular-nums">
                     {formatDisplayDate(row.date, dateFmt)} ·{' '}
                     {row.status === 'unpaid' ? <StatusText tone="warning">{row.sub}</StatusText> : row.sub}
                   </p>
                 </div>
                 <p
                   className={`shrink-0 font-semibold tabular-nums ${
-                    row.delta > 0
-                      ? 'text-[#0F6A4B] dark:text-[#3ECF9B]'
-                      : row.delta < 0
-                        ? 'text-[#161A18] dark:text-[#F2F0EA]'
-                        : 'text-[#6B7570]'
-                  }`}
+ row.delta > 0
+ ? 'text-kk-positive'
+ : row.delta < 0
+ ? 'text-kk-ink'
+ : 'text-kk-muted'
+ }`}
                 >
                   {row.delta === 0 ? 'Pending' : formatCurrency(row.delta, currency, { showSign: true })}
                 </p>

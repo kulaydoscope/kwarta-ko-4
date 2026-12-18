@@ -1,14 +1,37 @@
-// Pure deterministic workspace-ID derivation from a user-entered sync name.
-// Uses standard FIPS 180-4 SHA-256 (UTF-8) so every browser and device resolves
-// the exact same workspace ID synchronously — including non-HTTPS LAN origins
-// where window.crypto.subtle is unavailable.
+// Workspace identity, 256-bit recovery keys, local workspace registry, and
+// legacy deterministic SHA-256 name derivation (retained solely for migrating
+// and restoring workspaces created before unique recovery keys were introduced).
+import type { AvatarStyle } from './types.ts';
 
+/** @deprecated Legacy single-name storage key kept for automatic first-boot migration. */
 export const WORKSPACE_STORAGE_KEY = 'kwartako_profile_name';
+export const LOCAL_WORKSPACES_KEY = 'kwartako_local_workspaces_v1';
+export const ACTIVE_WORKSPACE_ID_KEY = 'kwartako_active_workspace_id';
+
 export const WORKSPACE_ID_PREFIX = 'ws_';
+export const RECOVERY_KEY_PREFIX = 'KK-';
 export const WORKSPACE_HASH_NAMESPACE = 'kwartako-workspace-v1:';
 export const WORKSPACE_ID_REGEX = /^ws_[a-f0-9]{64}$/;
 export const MIN_WORKSPACE_NAME_LEN = 2;
 export const MAX_WORKSPACE_NAME_LEN = 80;
+
+const VALID_AVATAR_SET = new Set<string>([
+  'obsidian',
+  'slate',
+  'cobalt',
+  'indigo',
+  'teal',
+  'emerald',
+  'amber',
+  'rose',
+]);
+
+export interface LocalWorkspaceEntry {
+  workspaceId: string;
+  displayName: string;
+  avatarStyle: AvatarStyle;
+  lastOpenedAt: string;
+}
 
 const SHA256_K = new Uint32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -102,6 +125,13 @@ export function sha256Hex(input: string): string {
     .join('');
 }
 
+export function normalizeAvatarStyle(value: unknown): AvatarStyle {
+  if (typeof value === 'string' && VALID_AVATAR_SET.has(value)) {
+    return value as AvatarStyle;
+  }
+  return 'obsidian';
+}
+
 export function formatWorkspaceName(raw: string): string {
   return raw.trim().replace(/\s+/g, ' ');
 }
@@ -110,9 +140,57 @@ export function normalizeWorkspaceName(raw: string): string {
   return formatWorkspaceName(raw).normalize('NFKC').toLowerCase();
 }
 
+/** Legacy deterministic workspace ID from a prior-turn sync name. Never call when creating a new user! */
 export function deriveWorkspaceId(rawName: string): string {
   const normalized = normalizeWorkspaceName(rawName);
   return `${WORKSPACE_ID_PREFIX}${sha256Hex(`${WORKSPACE_HASH_NAMESPACE}${normalized}`)}`;
+}
+
+/** Generates a fresh cryptographically random 256-bit isolated workspace ID (`ws_<64 hex>`). */
+export function generateWorkspaceId(): string {
+  const cryptoObj = typeof globalThis !== 'undefined' ? globalThis.crypto : undefined;
+  if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
+    const bytes = new Uint8Array(32);
+    cryptoObj.getRandomValues(bytes);
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    return `${WORKSPACE_ID_PREFIX}${hex}`;
+  }
+  if (cryptoObj && typeof cryptoObj.randomUUID === 'function') {
+    return `${WORKSPACE_ID_PREFIX}${sha256Hex(`${cryptoObj.randomUUID()}:${cryptoObj.randomUUID()}:${Date.now()}`)}`;
+  }
+  throw new Error('Secure random generator is unavailable in this browser.');
+}
+
+export function isValidWorkspaceId(value: string): boolean {
+  return WORKSPACE_ID_REGEX.test(value);
+}
+
+/** Formats `ws_<64 hex>` into readable uppercase recovery key blocks: `KK-XXXX-XXXX-...`. */
+export function formatRecoveryKey(workspaceId: string): string {
+  if (!WORKSPACE_ID_REGEX.test(workspaceId)) return workspaceId;
+  const hex = workspaceId.slice(WORKSPACE_ID_PREFIX.length).toUpperCase();
+  const blocks = hex.match(/.{1,4}/g) ?? [hex];
+  return `${RECOVERY_KEY_PREFIX}${blocks.join('-')}`;
+}
+
+export function maskRecoveryKey(workspaceId: string): string {
+  if (!WORKSPACE_ID_REGEX.test(workspaceId)) return 'KK-••••-••••';
+  const tail = workspaceId.slice(-4).toUpperCase();
+  return `KK-••••-••••-••••-…-${tail}`;
+}
+
+/** Parses either a formatted `KK-XXXX-...` recovery key or a raw `ws_<64 hex>` ID. */
+export function parseRecoveryKey(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^ws_/i.test(trimmed)) {
+    const candidate = `ws_${trimmed.slice(3).replace(/[\s-]+/g, '').toLowerCase()}`;
+    return WORKSPACE_ID_REGEX.test(candidate) ? candidate : null;
+  }
+  const withoutPrefix = /^kk[\s\-_]/i.test(trimmed) ? trimmed.slice(2) : /^kk/i.test(trimmed) && trimmed.replace(/[^a-f0-9]/gi, '').length === 64 ? trimmed.slice(2) : trimmed;
+  const hex = withoutPrefix.replace(/[\s\-_]+/g, '').toLowerCase();
+  const candidate = `${WORKSPACE_ID_PREFIX}${hex}`;
+  return WORKSPACE_ID_REGEX.test(candidate) ? candidate : null;
 }
 
 export type WorkspaceNameValidation =
@@ -122,7 +200,7 @@ export type WorkspaceNameValidation =
 export function validateWorkspaceName(raw: string): WorkspaceNameValidation {
   const formatted = formatWorkspaceName(raw);
   if (formatted.length === 0) {
-    return { ok: false, error: 'Enter your name to open your ledger.' };
+    return { ok: false, error: 'Enter your name to continue.' };
   }
   if (formatted.length < MIN_WORKSPACE_NAME_LEN) {
     return { ok: false, error: `Enter at least ${MIN_WORKSPACE_NAME_LEN} characters.` };
@@ -131,10 +209,105 @@ export function validateWorkspaceName(raw: string): WorkspaceNameValidation {
     return { ok: false, error: `Keep your name under ${MAX_WORKSPACE_NAME_LEN} characters.` };
   }
   const normalized = formatted.normalize('NFKC').toLowerCase();
+  // Kept on the validation return object for backward compatibility with legacy sync-name lookups;
+  // creating a new workspace MUST always use generateWorkspaceId() instead.
   const workspaceId = `${WORKSPACE_ID_PREFIX}${sha256Hex(`${WORKSPACE_HASH_NAMESPACE}${normalized}`)}`;
   return { ok: true, workspaceName: formatted, normalizedName: normalized, workspaceId };
 }
 
+function sanitizeLocalEntry(raw: unknown): LocalWorkspaceEntry | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const rec = raw as Record<string, unknown>;
+  if (typeof rec.workspaceId !== 'string' || !WORKSPACE_ID_REGEX.test(rec.workspaceId)) return null;
+  const displayName = typeof rec.displayName === 'string' ? formatWorkspaceName(rec.displayName).slice(0, MAX_WORKSPACE_NAME_LEN) : '';
+  if (!displayName) return null;
+  const lastOpenedAt = typeof rec.lastOpenedAt === 'string' && rec.lastOpenedAt ? rec.lastOpenedAt : new Date(0).toISOString();
+  return {
+    workspaceId: rec.workspaceId,
+    displayName,
+    avatarStyle: normalizeAvatarStyle(rec.avatarStyle),
+    lastOpenedAt,
+  };
+}
+
+export function mergeLocalWorkspaces(
+  primary: LocalWorkspaceEntry[],
+  secondary: LocalWorkspaceEntry[]
+): LocalWorkspaceEntry[] {
+  const map = new Map<string, LocalWorkspaceEntry>();
+  for (const list of [secondary, primary]) {
+    for (const raw of list) {
+      const entry = sanitizeLocalEntry(raw);
+      if (!entry) continue;
+      const existing = map.get(entry.workspaceId);
+      if (!existing || entry.lastOpenedAt >= existing.lastOpenedAt) {
+        map.set(entry.workspaceId, entry);
+      }
+    }
+  }
+  return Array.from(map.values()).sort((a, b) => b.lastOpenedAt.localeCompare(a.lastOpenedAt));
+}
+
+export function getLocalWorkspaces(): LocalWorkspaceEntry[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_WORKSPACES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return mergeLocalWorkspaces(parsed as LocalWorkspaceEntry[], []);
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalWorkspaces(entries: LocalWorkspaceEntry[]): void {
+  try {
+    const clean = mergeLocalWorkspaces(entries, []).slice(0, 25);
+    localStorage.setItem(LOCAL_WORKSPACES_KEY, JSON.stringify(clean));
+  } catch {
+    // Ignore restricted storage; in-memory session still works.
+  }
+}
+
+export function upsertLocalWorkspace(entry: LocalWorkspaceEntry): LocalWorkspaceEntry[] {
+  const current = getLocalWorkspaces();
+  const next = mergeLocalWorkspaces([entry], current);
+  saveLocalWorkspaces(next);
+  return next;
+}
+
+export function removeLocalWorkspace(workspaceId: string): LocalWorkspaceEntry[] {
+  const next = getLocalWorkspaces().filter((item) => item.workspaceId !== workspaceId);
+  saveLocalWorkspaces(next);
+  if (getActiveWorkspaceId() === workspaceId) {
+    setActiveWorkspaceId(null);
+  }
+  return next;
+}
+
+export function getActiveWorkspaceId(): string | null {
+  try {
+    const raw = localStorage.getItem(ACTIVE_WORKSPACE_ID_KEY);
+    if (!raw) return null;
+    return WORKSPACE_ID_REGEX.test(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setActiveWorkspaceId(workspaceId: string | null): void {
+  try {
+    if (workspaceId && WORKSPACE_ID_REGEX.test(workspaceId)) {
+      localStorage.setItem(ACTIVE_WORKSPACE_ID_KEY, workspaceId);
+    } else {
+      localStorage.removeItem(ACTIVE_WORKSPACE_ID_KEY);
+    }
+  } catch {
+    // Ignore restricted storage.
+  }
+}
+
+/** @deprecated Kept for migrating existing single-name workspaces on first boot. */
 export function getSavedWorkspaceName(): string | null {
   try {
     const raw = localStorage.getItem(WORKSPACE_STORAGE_KEY);
@@ -146,6 +319,7 @@ export function getSavedWorkspaceName(): string | null {
   }
 }
 
+/** @deprecated Legacy helper retained for backward compatibility with tests. */
 export function saveWorkspaceName(name: string): void {
   try {
     const checked = validateWorkspaceName(name);
@@ -153,7 +327,7 @@ export function saveWorkspaceName(name: string): void {
       localStorage.setItem(WORKSPACE_STORAGE_KEY, checked.workspaceName);
     }
   } catch {
-    // Ignore restricted storage; in-memory session still works.
+    // Ignore restricted storage.
   }
 }
 

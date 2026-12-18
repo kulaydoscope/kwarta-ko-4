@@ -285,23 +285,23 @@ export function LoansPage() {
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <Surface padding="md">
-          <p className="text-xs text-[#6B7570] dark:text-[#8B948F]">Borrowed outstanding</p>
-          <p className="mt-1.5 text-2xl font-semibold tabular-nums text-[#161A18] dark:text-[#F2F0EA]">
+          <p className="text-xs text-kk-muted">Borrowed outstanding</p>
+          <p className="mt-1.5 text-2xl font-semibold tabular-nums text-kk-ink">
             {formatCurrency(borrowedOutstanding, currency)}
           </p>
-          <p className="mt-1 text-xs text-[#6B7570] dark:text-[#8B948F]">Remaining amount you owe</p>
+          <p className="mt-1 text-xs text-kk-muted">Remaining amount you owe</p>
         </Surface>
         <Surface padding="md">
-          <p className="text-xs text-[#6B7570] dark:text-[#8B948F]">Lent outstanding</p>
-          <p className="mt-1.5 text-2xl font-semibold tabular-nums text-[#0F6A4B] dark:text-[#3ECF9B]">
+          <p className="text-xs text-kk-muted">Lent outstanding</p>
+          <p className="mt-1.5 text-2xl font-semibold tabular-nums text-kk-positive">
             {formatCurrency(lentOutstanding, currency)}
           </p>
-          <p className="mt-1 text-xs text-[#6B7570] dark:text-[#8B948F]">Remaining owed to you</p>
+          <p className="mt-1 text-xs text-kk-muted">Remaining owed to you</p>
         </Surface>
         <Surface padding="md">
-          <p className="text-xs text-[#6B7570] dark:text-[#8B948F]">Active loans</p>
-          <p className="mt-1.5 text-2xl font-semibold tabular-nums text-[#161A18] dark:text-[#F2F0EA]">{activeCount}</p>
-          <p className="mt-1 text-xs text-[#6B7570] dark:text-[#8B948F]">
+          <p className="text-xs text-kk-muted">Active loans</p>
+          <p className="mt-1.5 text-2xl font-semibold tabular-nums text-kk-ink">{activeCount}</p>
+          <p className="mt-1 text-xs text-kk-muted">
             {enrichedLoans.length - activeCount} settled
           </p>
         </Surface>
@@ -341,14 +341,14 @@ export function LoansPage() {
                     className="min-w-0 flex-1 text-left"
                   >
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                      <h2 className="text-base font-semibold text-[#161A18] dark:text-[#F2F0EA]">
+                      <h2 className="text-base font-semibold text-kk-ink">
                         {loan.counterparty}
                       </h2>
                       <StatusText tone={summary.isSettled ? 'positive' : loan.direction === 'borrowed' ? 'warning' : 'info'}>
                         {summary.isSettled ? 'Settled' : loan.direction === 'borrowed' ? 'Borrowed' : 'Lent'}
                       </StatusText>
                     </div>
-                    <p className="mt-0.5 text-xs text-[#6B7570] dark:text-[#8B948F] tabular-nums">
+                    <p className="mt-0.5 text-xs text-kk-muted tabular-nums">
                       Principal {formatCurrency(loan.principalCentavos, currency)} · Started{' '}
                       {formatDisplayDate(loan.startDate, dateFmt)}
                       {loan.dueDate ? ` · Due ${formatDisplayDate(loan.dueDate, dateFmt)}` : ''}
@@ -357,8 +357,8 @@ export function LoansPage() {
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <div className="mr-2 text-right">
-                      <p className="text-[11px] text-[#6B7570] dark:text-[#8B948F]">Outstanding</p>
-                      <p className="text-base font-semibold tabular-nums text-[#161A18] dark:text-[#F2F0EA]">
+                      <p className="text-[11px] text-kk-muted">Outstanding</p>
+                      <p className="text-base font-semibold tabular-nums text-kk-ink">
                         {formatCurrency(summary.outstandingCentavos, currency)}
                       </p>
                     </div>
@@ -376,7 +376,7 @@ export function LoansPage() {
                       type="button"
                       onClick={() => openEditLoan(loan)}
                       aria-label={`Edit loan with ${loan.counterparty}`}
-                      className="flex h-8 w-8 items-center justify-center rounded-lg text-[#5C6660] hover:bg-[#EFECE4] hover:text-[#161A18] dark:text-[#9DA6A1] dark:hover:bg-[#292F2C]"
+                      className="flex h-8 w-8 items-center justify-center rounded-lg text-kk-muted hover:bg-kk-surface-2 hover:text-kk-ink"
                     >
                       <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
@@ -384,7 +384,7 @@ export function LoansPage() {
                       type="button"
                       onClick={() => setDeletingLoan(loan)}
                       aria-label={`Delete loan with ${loan.counterparty}`}
-                      className="flex h-8 w-8 items-center justify-center rounded-lg text-[#5C6660] hover:bg-[#FCEAEA] hover:text-[#B91C1C] dark:text-[#9DA6A1] dark:hover:bg-[#3A1E1E] dark:hover:text-[#F87171]"
+                      className="flex h-8 w-8 items-center justify-center rounded-lg text-kk-muted hover:bg-kk-danger-soft hover:text-kk-danger "
                     >
                       <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
@@ -392,13 +392,13 @@ export function LoansPage() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-[#EFECE4] dark:bg-[#272D2A]">
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-kk-track">
                     <div
-                      className="h-full rounded-full bg-[#0F6A4B] transition-all duration-300 dark:bg-[#2FB584]"
+                      className="h-full rounded-full bg-kk-positive transition-all duration-300 "
                       style={{ width: `${summary.percentRepaid}%` }}
                     />
                   </div>
-                  <div className="flex flex-wrap justify-between gap-2 text-xs tabular-nums text-[#6B7570] dark:text-[#8B948F]">
+                  <div className="flex flex-wrap justify-between gap-2 text-xs tabular-nums text-kk-muted">
                     <span>
                       Repaid {formatCurrency(summary.repaidCentavos, currency)} ({summary.percentRepaid}%)
                       {summary.scheduledCentavos > 0
@@ -408,7 +408,7 @@ export function LoansPage() {
                     <button
                       type="button"
                       onClick={() => setSelectedLoanId(expanded ? null : loan.id)}
-                      className="font-medium text-[#0F6A4B] hover:underline dark:text-[#3ECF9B]"
+                      className="font-medium text-kk-positive hover:underline"
                     >
                       {repayments.length} {repayments.length === 1 ? 'repayment' : 'repayments'}
                       {filtered.length > 1 ? (expanded ? ' · Hide' : ' · Show') : ''}
@@ -417,35 +417,35 @@ export function LoansPage() {
                 </div>
 
                 {expanded && (
-                  <div className="border-t border-[#ECE8DE] pt-3 dark:border-[#29302C]">
+                  <div className="border-t border-kk-divider pt-3">
                     {loan.notes && (
-                      <p className="mb-3 text-xs leading-relaxed text-[#5C6660] dark:text-[#9DA6A1]">{loan.notes}</p>
+                      <p className="mb-3 text-xs leading-relaxed text-kk-muted">{loan.notes}</p>
                     )}
                     {repayments.length === 0 ? (
-                      <p className="text-xs text-[#6B7570] dark:text-[#8B948F]">No repayments recorded yet.</p>
+                      <p className="text-xs text-kk-muted">No repayments recorded yet.</p>
                     ) : (
-                      <ul className="divide-y divide-[#ECE8DE] dark:divide-[#29302C]">
+                      <ul className="divide-y divide-kk-divider">
                         {repayments.map((r) => (
                           <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs">
                             <div className="min-w-0">
-                              <span className="font-medium tabular-nums text-[#161A18] dark:text-[#F2F0EA]">
+                              <span className="font-medium tabular-nums text-kk-ink">
                                 {formatDisplayDate(r.repaymentDate, dateFmt)}
                               </span>
-                              <span className="mx-1.5 text-[#C7C1B4]" aria-hidden="true">·</span>
+                              <span className="mx-1.5 text-kk-muted-2" aria-hidden="true">·</span>
                               <StatusText tone={r.status === 'completed' ? 'positive' : 'warning'}>
                                 {r.status === 'completed' ? 'Completed' : 'Scheduled'}
                               </StatusText>
                               {r.accountId && (
-                                <span className="ml-1.5 text-[#6B7570] dark:text-[#8B948F]">
+                                <span className="ml-1.5 text-kk-muted">
                                   · Ref: {accMap.get(r.accountId) ?? 'Account'}
                                 </span>
                               )}
                               {r.notes && (
-                                <span className="ml-1.5 text-[#6B7570] dark:text-[#8B948F]">· {r.notes}</span>
+                                <span className="ml-1.5 text-kk-muted">· {r.notes}</span>
                               )}
                             </div>
                             <div className="flex items-center gap-2">
-                              <span className="font-semibold tabular-nums text-[#161A18] dark:text-[#F2F0EA]">
+                              <span className="font-semibold tabular-nums text-kk-ink">
                                 {formatCurrency(r.amountCentavos, currency)}
                               </span>
                               {r.status === 'scheduled' && (
@@ -455,7 +455,7 @@ export function LoansPage() {
                                   loading={togglingRepayId === r.id}
                                   onClick={() => void handleMarkRepaymentCompleted(r)}
                                 >
-                                  <Check className="h-3.5 w-3.5 text-[#0F6A4B]" aria-hidden="true" />
+                                  <Check className="h-3.5 w-3.5 text-kk-positive" aria-hidden="true" />
                                   Complete
                                 </Button>
                               )}
@@ -463,7 +463,7 @@ export function LoansPage() {
                                 type="button"
                                 onClick={() => setDeletingRepayment(r)}
                                 aria-label="Delete repayment"
-                                className="flex h-7 w-7 items-center justify-center rounded-lg text-[#6B7570] hover:bg-[#FCEAEA] hover:text-[#B91C1C]"
+                                className="flex h-7 w-7 items-center justify-center rounded-lg text-kk-muted hover:bg-kk-danger-soft hover:text-kk-danger"
                               >
                                 <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                               </button>
@@ -500,7 +500,7 @@ export function LoansPage() {
         <form onSubmit={(e) => void handleSaveLoan(e)} className="space-y-4">
           <FormError message={loanError} onRetry={loanError ? () => void handleSaveLoan() : undefined} />
           <div className="flex items-center justify-between">
-            <span className="text-[13px] font-medium text-[#2E3632] dark:text-[#D5DBD7]">Loan type</span>
+            <span className="text-[13px] font-medium text-kk-ink-2">Loan type</span>
             <SegmentedControl<LoanDirection>
               ariaLabel="Loan direction"
               value={direction}

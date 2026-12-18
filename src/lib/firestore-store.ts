@@ -20,8 +20,9 @@ import {
   createIdempotencyKey,
   getCachedAttachmentMeta,
 } from './api.ts';
-import { db, handleFirestoreError, OperationType } from './firebase.ts';
-import { validateWorkspaceName } from '../shared/workspace.ts';
+import { db, handleFirestoreError, indexedDbCacheEnabled, OperationType } from './firebase.ts';
+import type { ParsedBackup } from '../shared/backup.ts';
+import { isValidWorkspaceId, normalizeAvatarStyle, validateWorkspaceName } from '../shared/workspace.ts';
 import { computeAccountBalances } from '../shared/finance.ts';
 import {
   ALLOWED_ATTACHMENT_MIMES,
@@ -29,6 +30,7 @@ import {
   type Account,
   type AccountType,
   type AttachmentMeta,
+  type AvatarStyle,
   type BootstrapData,
   type Budget,
   type BudgetPeriod,
@@ -39,6 +41,7 @@ import {
   type Delivery,
   type DeliveryPlatform,
   type DeliveryStatus,
+  type ImportBackupSummary,
   type Loan,
   type LoanDirection,
   type LoanRepayment,
@@ -78,7 +81,17 @@ export interface AuditLogRow {
 
 const VALID_CURRENCIES: ReadonlySet<string> = new Set(['PHP', 'USD', 'EUR', 'SGD', 'JPY', 'GBP']);
 const VALID_DATE_FORMATS: ReadonlySet<string> = new Set(['MMM d, yyyy', 'yyyy-MM-dd', 'dd/MM/yyyy', 'MM/dd/yyyy']);
-const VALID_THEMES: ReadonlySet<string> = new Set(['light', 'dark', 'system']);
+const VALID_THEMES: ReadonlySet<string> = new Set(['light', 'dark', 'blue-dark', 'system']);
+const VALID_AVATAR_STYLES: ReadonlySet<string> = new Set([
+  'obsidian',
+  'slate',
+  'cobalt',
+  'indigo',
+  'teal',
+  'emerald',
+  'amber',
+  'rose',
+]);
 const VALID_ACCOUNT_TYPES: ReadonlySet<string> = new Set(['bank', 'ewallet', 'cash', 'credit', 'savings', 'other']);
 const VALID_CATEGORY_KINDS: ReadonlySet<string> = new Set(['income', 'expense']);
 const VALID_BUDGET_PERIODS: ReadonlySet<string> = new Set(['weekly', 'monthly', 'yearly']);
@@ -119,8 +132,29 @@ function nullableTsToIso(value: unknown): string | null {
   return tsToIso(value);
 }
 
+function isTransientFirestoreError(err: unknown): boolean {
+  if (err instanceof ApiError) return false;
+  const code = typeof (err as { code?: unknown })?.code === 'string' ? (err as { code: string }).code : '';
+  return code === 'unavailable' || code === 'aborted' || code === 'deadline-exceeded';
+}
+
+async function withRetry<T>(fn: () => Promise<T>, retries = 2): Promise<T> {
+  let attempt = 0;
+  for (;;) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (attempt >= retries || !isTransientFirestoreError(err) || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+        throw err;
+      }
+      attempt += 1;
+      await new Promise((resolve) => setTimeout(resolve, 250 * attempt));
+    }
+  }
+}
+
 function wrapFs<T>(fn: () => Promise<T>, op: OperationType, path: string): Promise<T> {
-  return fn().catch((err) => {
+  return withRetry(fn, 2).catch((err) => {
     if (err instanceof ApiError) throw err;
     handleFirestoreError(err, op, path);
   });
@@ -226,7 +260,7 @@ function auditPayload(uid: string, action: string, entityType: string, entityId:
 function getSavedLocalTheme(): ThemePreference {
   try {
     const saved = localStorage.getItem('kwartako_theme');
-    if (saved === 'light' || saved === 'dark' || saved === 'system') return saved;
+    if (saved === 'light' || saved === 'dark' || saved === 'blue-dark' || saved === 'system') return saved;
   } catch {
     // Ignore restricted storage.
   }
@@ -249,6 +283,7 @@ export function mapUserProfile(uid: string, data: DocumentData, fallbackWorkspac
     email: '',
     workspaceName,
     displayName,
+    avatarStyle: normalizeAvatarStyle(data.avatarStyle),
     photoUrl: null,
     authProvider: 'name',
     currencyCode: (VALID_CURRENCIES.has(data.currencyCode) ? data.currencyCode : 'PHP') as CurrencyCode,
@@ -267,7 +302,7 @@ export function mapAccount(id: string, data: DocumentData): Account {
     accountType: (VALID_ACCOUNT_TYPES.has(data.accountType) ? data.accountType : 'other') as AccountType,
     institution: String(data.institution ?? 'Custom'),
     openingBalanceCentavos: typeof data.openingBalanceCentavos === 'number' ? Math.trunc(data.openingBalanceCentavos) : 0,
-    color: typeof data.color === 'string' ? data.color : '#0F6A4B',
+    color: typeof data.color === 'string' ? data.color : '#111318',
     notes: typeof data.notes === 'string' ? data.notes : '',
     isArchived: Boolean(data.isArchived),
     version: typeof data.version === 'number' ? data.version : 1,
@@ -281,7 +316,7 @@ export function mapCategory(id: string, data: DocumentData): Category {
     id,
     name: String(data.name ?? ''),
     kind: (data.kind === 'income' ? 'income' : 'expense') as CategoryKind,
-    color: typeof data.color === 'string' ? data.color : '#0F6A4B',
+    color: typeof data.color === 'string' ? data.color : '#111318',
     icon: typeof data.icon === 'string' ? data.icon : 'tag',
     isDefault: Boolean(data.isDefault),
     isArchived: Boolean(data.isArchived),
@@ -502,9 +537,9 @@ export async function fetchAllWorkspaceData(uid: string, workspaceName = ''): Pr
   };
 }
 
-// --- Name-Keyed Workspace Initialization & Default Categories ---
+// --- Workspace Initialization & Default Categories ---
 
-async function seedDefaultCategoriesIfNeeded(uid: string): Promise<void> {
+async function seedDefaultCategoriesIfNeeded(uid: string, markSeededFlag = true): Promise<void> {
   const existingSnap = await wrapFs(
     () => getDocs(scopedCollectionQuery(uid, 'categories')),
     OperationType.LIST,
@@ -517,8 +552,8 @@ async function seedDefaultCategoriesIfNeeded(uid: string): Promise<void> {
   })).filter((c) => !existingIds.has(c.id));
 
   try {
-    // Chunk into batches <= 9 docs to stay well inside Firestore per-batch rule lookup limits.
-    for (const part of chunk(missing, 9)) {
+    // Chunk into batches <= 8 docs to stay well inside Firestore per-batch rule lookup limits.
+    for (const part of chunk(missing, 8)) {
       const batch = writeBatch(db);
       for (const c of part) {
         batch.set(subDoc(uid, 'categories', c.id), {
@@ -537,21 +572,127 @@ async function seedDefaultCategoriesIfNeeded(uid: string): Promise<void> {
       await batch.commit();
     }
 
-    await updateDoc(userDocRef(uid), {
-      categoriesSeeded: true,
-      syncVersion: increment(1),
-      updatedAt: serverTimestamp(),
-    });
+    if (markSeededFlag) {
+      await updateDoc(userDocRef(uid), {
+        categoriesSeeded: true,
+        syncVersion: increment(1),
+        updatedAt: serverTimestamp(),
+      });
+    }
   } catch (err) {
-    // Guard against two devices creating the same brand-new workspace simultaneously.
-    const latest = await getDoc(userDocRef(uid)).catch(() => null);
-    if (latest?.exists() && Boolean(latest.data().categoriesSeeded)) {
-      return;
+    if (markSeededFlag) {
+      const latest = await getDoc(userDocRef(uid)).catch(() => null);
+      if (latest?.exists() && Boolean(latest.data().categoriesSeeded)) {
+        return;
+      }
     }
     handleFirestoreError(err, OperationType.WRITE, `workspaces/${uid}/categories`);
   }
 }
 
+export async function createIsolatedWorkspace(
+  workspaceId: string,
+  rawName: string,
+  avatarStyle: AvatarStyle = 'obsidian',
+): Promise<UserProfile> {
+  if (!isValidWorkspaceId(workspaceId)) {
+    throw new ApiError(400, 'Invalid workspace identifier.', 'VALIDATION_ERROR');
+  }
+  const checked = validateWorkspaceName(rawName);
+  if (!checked.ok) {
+    throw new ApiError(400, checked.error, 'VALIDATION_ERROR');
+  }
+  const safeName = sanitizeRequiredText(checked.workspaceName, LIMITS.workspaceName, 'Name');
+  const safeAvatar = assertEnum<AvatarStyle>(normalizeAvatarStyle(avatarStyle), VALID_AVATAR_STYLES, 'avatar style');
+  const initialTheme = getSavedLocalTheme();
+  const wsRef = workspaceDocRef(workspaceId);
+  const nowIso = new Date().toISOString();
+
+  const payload = {
+    userId: workspaceId,
+    workspaceName: safeName,
+    displayName: safeName,
+    avatarStyle: safeAvatar,
+    authProvider: 'name' as const,
+    currencyCode: 'PHP' as const,
+    dateFormat: 'MMM d, yyyy' as const,
+    theme: initialTheme,
+    categoriesSeeded: false,
+    syncVersion: 1,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  // When offline with IndexedDB persistence, queue the workspace write locally without hanging on server ack.
+  if (typeof navigator !== 'undefined' && !navigator.onLine && indexedDbCacheEnabled) {
+    void setDoc(wsRef, payload).catch((err) => console.error('Offline workspace create queued error:', err));
+    for (const part of chunk(
+      DEFAULT_CATEGORIES.map((c) => ({ ...c, id: toDeterministicId(`cat-${c.kind}`, c.name) })),
+      8,
+    )) {
+      const batch = writeBatch(db);
+      for (const c of part) {
+        batch.set(subDoc(workspaceId, 'categories', c.id), {
+          userId: workspaceId,
+          name: sanitizeRequiredText(c.name, LIMITS.categoryName, 'Category name'),
+          kind: c.kind,
+          color: sanitizeHexColor(c.color),
+          icon: sanitizeIcon(c.icon),
+          isDefault: true,
+          isArchived: false,
+          version: 1,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      void batch.commit().catch(() => {});
+    }
+    void updateDoc(wsRef, {
+      categoriesSeeded: true,
+      syncVersion: increment(1),
+      updatedAt: serverTimestamp(),
+    }).catch(() => {});
+    return {
+      id: workspaceId,
+      email: '',
+      workspaceName: safeName,
+      displayName: safeName,
+      avatarStyle: safeAvatar,
+      photoUrl: null,
+      authProvider: 'name',
+      currencyCode: 'PHP',
+      dateFormat: 'MMM d, yyyy',
+      theme: initialTheme,
+      syncVersion: 1,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+  }
+
+  await wrapFs(() => setDoc(wsRef, payload), OperationType.CREATE, `workspaces/${workspaceId}`);
+  await seedDefaultCategoriesIfNeeded(workspaceId, true);
+  const snap = await wrapFs(() => getDoc(wsRef), OperationType.GET, `workspaces/${workspaceId}`);
+  return mapUserProfile(workspaceId, snap.data() ?? payload, safeName);
+}
+
+export async function loadExistingWorkspace(workspaceId: string, fallbackName = ''): Promise<UserProfile> {
+  if (!isValidWorkspaceId(workspaceId)) {
+    throw new ApiError(400, 'Invalid workspace identifier.', 'VALIDATION_ERROR');
+  }
+  const wsRef = workspaceDocRef(workspaceId);
+  let snap = await wrapFs(() => getDoc(wsRef), OperationType.GET, `workspaces/${workspaceId}`);
+  if (!snap.exists()) {
+    throw new ApiError(404, 'No workspace found for that recovery key.', 'NOT_FOUND');
+  }
+  const isSeeded = Boolean(snap.data().categoriesSeeded);
+  if (!isSeeded) {
+    await seedDefaultCategoriesIfNeeded(workspaceId, true);
+    snap = await wrapFs(() => getDoc(wsRef), OperationType.GET, `workspaces/${workspaceId}`);
+  }
+  return mapUserProfile(workspaceId, snap.data() ?? {}, fallbackName);
+}
+
+/** Legacy helper kept solely for automatic migration of prior-turn single-name workspaces. */
 export async function ensureNamedWorkspace(rawName: string): Promise<UserProfile> {
   const checked = validateWorkspaceName(rawName);
   if (!checked.ok) {
@@ -572,6 +713,7 @@ export async function ensureNamedWorkspace(rawName: string): Promise<UserProfile
         userId: workspaceId,
         workspaceName: safeName,
         displayName: safeName,
+        avatarStyle: 'obsidian',
         authProvider: 'name',
         currencyCode: 'PHP',
         dateFormat: 'MMM d, yyyy',
@@ -583,7 +725,6 @@ export async function ensureNamedWorkspace(rawName: string): Promise<UserProfile
       });
       mutated = true;
     } catch (err) {
-      // If another device created this workspace concurrently, adopt it instead of failing.
       const retrySnap = await getDoc(wsRef).catch(() => null);
       if (retrySnap?.exists()) {
         snap = retrySnap;
@@ -597,7 +738,7 @@ export async function ensureNamedWorkspace(rawName: string): Promise<UserProfile
   }
 
   if (!categoriesSeeded) {
-    await seedDefaultCategoriesIfNeeded(workspaceId);
+    await seedDefaultCategoriesIfNeeded(workspaceId, true);
     mutated = true;
   }
 
@@ -614,6 +755,7 @@ export async function updateUserProfile(
   current: UserProfile,
   input: {
     displayName?: string;
+    avatarStyle?: AvatarStyle;
     currencyCode?: CurrencyCode;
     dateFormat?: DateFormatPattern;
     theme?: ThemePreference;
@@ -621,6 +763,7 @@ export async function updateUserProfile(
 ): Promise<{ user: UserProfile; syncVersion: number }> {
   const patch: Record<string, unknown> = {};
   let nextDisplayName = current.displayName;
+  let nextAvatarStyle = normalizeAvatarStyle(current.avatarStyle);
   let nextCurrency = current.currencyCode;
   let nextDateFormat = current.dateFormat;
   let nextTheme = current.theme;
@@ -630,6 +773,13 @@ export async function updateUserProfile(
     if (clean !== current.displayName) {
       patch.displayName = clean;
       nextDisplayName = clean;
+    }
+  }
+  if (input.avatarStyle !== undefined) {
+    const clean = assertEnum<AvatarStyle>(input.avatarStyle, VALID_AVATAR_STYLES, 'avatar style');
+    if (clean !== nextAvatarStyle) {
+      patch.avatarStyle = clean;
+      nextAvatarStyle = clean;
     }
   }
   if (input.currencyCode !== undefined) {
@@ -671,6 +821,7 @@ export async function updateUserProfile(
     user: {
       ...current,
       displayName: nextDisplayName,
+      avatarStyle: nextAvatarStyle,
       currencyCode: nextCurrency,
       dateFormat: nextDateFormat,
       theme: nextTheme,
@@ -2226,3 +2377,414 @@ export async function listAuditLogs(uid: string): Promise<AuditLogRow[]> {
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .slice(0, 50);
 }
+
+// --- JSON Backup Import & Workspace Reset ---
+
+export async function importWorkspaceBackupDoc(
+  uid: string,
+  backup: ParsedBackup,
+  currentData: BootstrapData,
+): Promise<ImportBackupSummary> {
+  const counts: ImportBackupSummary['counts'] = {
+    accounts: 0,
+    categories: 0,
+    transactions: 0,
+    transfers: 0,
+    upcomingExpenses: 0,
+    budgets: 0,
+    loans: 0,
+    loanRepayments: 0,
+    deliveries: 0,
+  };
+  let skipped = 0;
+
+  const existingAccounts = new Set(currentData.accounts.map((a) => a.id));
+  const existingCategories = new Set(currentData.categories.map((c) => c.id));
+  const existingTransactions = new Set(currentData.transactions.map((t) => t.id));
+  const existingTransfers = new Set(currentData.transfers.map((t) => t.id));
+  const existingUpcoming = new Set(currentData.upcomingExpenses.map((u) => u.id));
+  const existingBudgets = new Set(currentData.budgets.map((b) => b.id));
+  const existingLoans = new Set(currentData.loans.map((l) => l.id));
+  const existingRepayments = new Set(currentData.loanRepayments.map((r) => r.id));
+  const existingDeliveries = new Set(currentData.deliveries.map((d) => d.id));
+
+  // 1. Accounts
+  const newAccounts = backup.accounts.filter((a) => {
+    if (existingAccounts.has(a.id)) {
+      skipped += 1;
+      return false;
+    }
+    return true;
+  });
+  for (const part of chunk(newAccounts, 8)) {
+    const batch = writeBatch(db);
+    for (const a of part) {
+      batch.set(subDoc(uid, 'accounts', a.id), {
+        userId: uid,
+        name: a.name,
+        accountType: a.accountType,
+        institution: a.institution,
+        openingBalanceCentavos: a.openingBalanceCentavos,
+        color: a.color,
+        notes: a.notes,
+        isArchived: a.isArchived,
+        version: 1,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await wrapFs(() => batch.commit(), OperationType.CREATE, `workspaces/${uid}/accounts`);
+    for (const a of part) existingAccounts.add(a.id);
+    counts.accounts += part.length;
+  }
+
+  // 2. Categories
+  const newCategories = backup.categories.filter((c) => {
+    if (existingCategories.has(c.id)) {
+      skipped += 1;
+      return false;
+    }
+    return true;
+  });
+  for (const part of chunk(newCategories, 8)) {
+    const batch = writeBatch(db);
+    for (const c of part) {
+      batch.set(subDoc(uid, 'categories', c.id), {
+        userId: uid,
+        name: c.name,
+        kind: c.kind,
+        color: c.color,
+        icon: c.icon,
+        isDefault: c.isDefault,
+        isArchived: c.isArchived,
+        version: 1,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await wrapFs(() => batch.commit(), OperationType.CREATE, `workspaces/${uid}/categories`);
+    for (const c of part) existingCategories.add(c.id);
+    counts.categories += part.length;
+  }
+
+  // 3. Loans
+  const newLoans = backup.loans.filter((l) => {
+    if (existingLoans.has(l.id)) {
+      skipped += 1;
+      return false;
+    }
+    return true;
+  });
+  for (const part of chunk(newLoans, 8)) {
+    const batch = writeBatch(db);
+    for (const l of part) {
+      batch.set(subDoc(uid, 'loans', l.id), {
+        userId: uid,
+        direction: l.direction,
+        counterparty: l.counterparty,
+        principalCentavos: l.principalCentavos,
+        startDate: l.startDate,
+        dueDate: l.dueDate,
+        status: l.status,
+        notes: l.notes,
+        version: 1,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await wrapFs(() => batch.commit(), OperationType.CREATE, `workspaces/${uid}/loans`);
+    for (const l of part) existingLoans.add(l.id);
+    counts.loans += part.length;
+  }
+
+  // 4. Upcoming expenses (write paid bills atomically alongside their linked transaction)
+  const backupTxById = new Map(backup.transactions.map((t) => [t.id, t]));
+  const consumedTxIds = new Set<string>();
+  const newUpcoming = backup.upcomingExpenses.filter((u) => {
+    if (existingUpcoming.has(u.id)) {
+      skipped += 1;
+      return false;
+    }
+    return true;
+  });
+  const unpaidUpcoming = [] as typeof newUpcoming;
+
+  for (const u of newUpcoming) {
+    const accId = u.accountId && existingAccounts.has(u.accountId) ? u.accountId : null;
+    const catId = u.categoryId && existingCategories.has(u.categoryId) ? u.categoryId : null;
+    if (u.status === 'paid' && u.paidTransactionId && !existingTransactions.has(u.paidTransactionId)) {
+      const linkedTx = backupTxById.get(u.paidTransactionId);
+      if (linkedTx && linkedTx.kind === 'expense' && linkedTx.paymentStatus === 'paid') {
+        const txAcc = linkedTx.accountId && existingAccounts.has(linkedTx.accountId) ? linkedTx.accountId : null;
+        const txCat = linkedTx.categoryId && existingCategories.has(linkedTx.categoryId) ? linkedTx.categoryId : null;
+        const batch = writeBatch(db);
+        batch.set(subDoc(uid, 'transactions', linkedTx.id), {
+          userId: uid,
+          kind: 'expense',
+          amountCentavos: linkedTx.amountCentavos,
+          title: linkedTx.title,
+          categoryId: txCat,
+          accountId: txAcc,
+          transactionDate: linkedTx.transactionDate,
+          paymentStatus: 'paid',
+          notes: linkedTx.notes,
+          attachmentId: null,
+          attachment: null,
+          upcomingExpenseId: u.id,
+          version: 1,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(subDoc(uid, 'upcomingExpenses', u.id), {
+          userId: uid,
+          description: u.description,
+          amountCentavos: u.amountCentavos,
+          categoryId: catId,
+          accountId: accId,
+          dueDate: u.dueDate,
+          status: 'paid',
+          paidTransactionId: linkedTx.id,
+          paidAt: serverTimestamp(),
+          notes: u.notes,
+          version: 1,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        await wrapFs(() => batch.commit(), OperationType.CREATE, `workspaces/${uid}/upcomingExpenses`);
+        existingUpcoming.add(u.id);
+        existingTransactions.add(linkedTx.id);
+        consumedTxIds.add(linkedTx.id);
+        counts.upcomingExpenses += 1;
+        counts.transactions += 1;
+        continue;
+      }
+    }
+    unpaidUpcoming.push({ ...u, accountId: accId, categoryId: catId, status: 'upcoming', paidTransactionId: null });
+  }
+
+  for (const part of chunk(unpaidUpcoming, 4)) {
+    const batch = writeBatch(db);
+    for (const u of part) {
+      batch.set(subDoc(uid, 'upcomingExpenses', u.id), {
+        userId: uid,
+        description: u.description,
+        amountCentavos: u.amountCentavos,
+        categoryId: u.categoryId,
+        accountId: u.accountId,
+        dueDate: u.dueDate,
+        status: 'upcoming',
+        paidTransactionId: null,
+        paidAt: null,
+        notes: u.notes,
+        version: 1,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await wrapFs(() => batch.commit(), OperationType.CREATE, `workspaces/${uid}/upcomingExpenses`);
+    for (const u of part) existingUpcoming.add(u.id);
+    counts.upcomingExpenses += part.length;
+  }
+
+  // 5. Remaining transactions (chunk <= 4 to stay under Firestore 20 existsAfter/batch limit)
+  const newTransactions = backup.transactions.filter((t) => {
+    if (consumedTxIds.has(t.id)) return false;
+    if (existingTransactions.has(t.id)) {
+      skipped += 1;
+      return false;
+    }
+    return true;
+  });
+  for (const part of chunk(newTransactions, 4)) {
+    const batch = writeBatch(db);
+    for (const t of part) {
+      batch.set(subDoc(uid, 'transactions', t.id), {
+        userId: uid,
+        kind: t.kind,
+        amountCentavos: t.amountCentavos,
+        title: t.title,
+        categoryId: t.categoryId && existingCategories.has(t.categoryId) ? t.categoryId : null,
+        accountId: t.accountId && existingAccounts.has(t.accountId) ? t.accountId : null,
+        transactionDate: t.transactionDate,
+        paymentStatus: t.kind === 'income' ? 'paid' : t.paymentStatus,
+        notes: t.notes,
+        attachmentId: null,
+        attachment: null,
+        upcomingExpenseId: t.upcomingExpenseId && existingUpcoming.has(t.upcomingExpenseId) ? t.upcomingExpenseId : null,
+        version: 1,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await wrapFs(() => batch.commit(), OperationType.CREATE, `workspaces/${uid}/transactions`);
+    for (const t of part) existingTransactions.add(t.id);
+    counts.transactions += part.length;
+  }
+
+  // 6. Transfers (both referenced accounts must exist)
+  const newTransfers = backup.transfers.filter((tr) => {
+    if (existingTransfers.has(tr.id) || !existingAccounts.has(tr.fromAccountId) || !existingAccounts.has(tr.toAccountId)) {
+      skipped += 1;
+      return false;
+    }
+    return true;
+  });
+  for (const part of chunk(newTransfers, 4)) {
+    const batch = writeBatch(db);
+    for (const tr of part) {
+      batch.set(subDoc(uid, 'transfers', tr.id), {
+        userId: uid,
+        fromAccountId: tr.fromAccountId,
+        toAccountId: tr.toAccountId,
+        amountCentavos: tr.amountCentavos,
+        transferDate: tr.transferDate,
+        notes: tr.notes,
+        version: 1,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await wrapFs(() => batch.commit(), OperationType.CREATE, `workspaces/${uid}/transfers`);
+    counts.transfers += part.length;
+  }
+
+  // 7. Budgets (referenced category must exist)
+  const newBudgets = backup.budgets.filter((b) => {
+    if (existingBudgets.has(b.id) || !existingCategories.has(b.categoryId)) {
+      skipped += 1;
+      return false;
+    }
+    return true;
+  });
+  for (const part of chunk(newBudgets, 6)) {
+    const batch = writeBatch(db);
+    for (const b of part) {
+      batch.set(subDoc(uid, 'budgets', b.id), {
+        userId: uid,
+        categoryId: b.categoryId,
+        amountCentavos: b.amountCentavos,
+        period: b.period,
+        notes: b.notes,
+        version: 1,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await wrapFs(() => batch.commit(), OperationType.CREATE, `workspaces/${uid}/budgets`);
+    counts.budgets += part.length;
+  }
+
+  // 8. Loan repayments (referenced loan must exist; requires updatedAt on create)
+  const newRepayments = backup.loanRepayments.filter((r) => {
+    if (existingRepayments.has(r.id) || !existingLoans.has(r.loanId)) {
+      skipped += 1;
+      return false;
+    }
+    return true;
+  });
+  for (const part of chunk(newRepayments, 4)) {
+    const batch = writeBatch(db);
+    for (const r of part) {
+      batch.set(subDoc(uid, 'loanRepayments', r.id), {
+        userId: uid,
+        loanId: r.loanId,
+        amountCentavos: r.amountCentavos,
+        repaymentDate: r.repaymentDate,
+        status: r.status,
+        accountId: r.accountId && existingAccounts.has(r.accountId) ? r.accountId : null,
+        notes: r.notes,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await wrapFs(() => batch.commit(), OperationType.CREATE, `workspaces/${uid}/loanRepayments`);
+    counts.loanRepayments += part.length;
+  }
+
+  // 9. Deliveries
+  const newDeliveries = backup.deliveries.filter((d) => {
+    if (existingDeliveries.has(d.id)) {
+      skipped += 1;
+      return false;
+    }
+    return true;
+  });
+  for (const part of chunk(newDeliveries, 8)) {
+    const batch = writeBatch(db);
+    for (const d of part) {
+      batch.set(subDoc(uid, 'deliveries', d.id), {
+        userId: uid,
+        platform: d.platform,
+        productName: d.productName,
+        orderRef: d.orderRef,
+        orderDate: d.orderDate,
+        expectedArrivalDate: d.expectedArrivalDate,
+        actualArrivalDate: d.actualArrivalDate,
+        amountCentavos: d.amountCentavos,
+        status: d.status,
+        notes: d.notes,
+        attachmentId: null,
+        attachment: null,
+        version: 1,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await wrapFs(() => batch.commit(), OperationType.CREATE, `workspaces/${uid}/deliveries`);
+    counts.deliveries += part.length;
+  }
+
+  const added =
+    counts.accounts +
+    counts.categories +
+    counts.transactions +
+    counts.transfers +
+    counts.upcomingExpenses +
+    counts.budgets +
+    counts.loans +
+    counts.loanRepayments +
+    counts.deliveries;
+
+  if (added > 0) {
+    const metaBatch = writeBatch(db);
+    metaBatch.update(userDocRef(uid), { syncVersion: increment(1), updatedAt: serverTimestamp() });
+    metaBatch.set(subDoc(uid, 'auditLogs', createIdempotencyKey()), auditPayload(uid, 'import_backup', 'workspace', uid));
+    await wrapFs(() => metaBatch.commit(), OperationType.UPDATE, `workspaces/${uid}`);
+  }
+
+  return { added, skipped, counts };
+}
+
+export async function resetWorkspaceDoc(uid: string, currentData: BootstrapData): Promise<void> {
+  const defaultCategoryIds = new Set(DEFAULT_CATEGORIES.map((c) => toDeterministicId(`cat-${c.kind}`, c.name)));
+
+  const deleteTargets: Array<{ col: string; id: string }> = [
+    ...currentData.loanRepayments.map((r) => ({ col: 'loanRepayments', id: r.id })),
+    ...currentData.loans.map((l) => ({ col: 'loans', id: l.id })),
+    ...currentData.transfers.map((t) => ({ col: 'transfers', id: t.id })),
+    ...currentData.transactions.map((t) => ({ col: 'transactions', id: t.id })),
+    ...currentData.upcomingExpenses.map((u) => ({ col: 'upcomingExpenses', id: u.id })),
+    ...currentData.budgets.map((b) => ({ col: 'budgets', id: b.id })),
+    ...currentData.deliveries.map((d) => ({ col: 'deliveries', id: d.id })),
+    ...currentData.accounts.map((a) => ({ col: 'accounts', id: a.id })),
+    ...currentData.categories.filter((c) => !defaultCategoryIds.has(c.id)).map((c) => ({ col: 'categories', id: c.id })),
+  ];
+
+  // Keep chunks modest (each delete only checks the single shared workspaceExists(uid) path).
+  for (const part of chunk(deleteTargets, 150)) {
+    const batch = writeBatch(db);
+    for (const target of part) {
+      batch.delete(subDoc(uid, target.col, target.id));
+    }
+    await wrapFs(() => batch.commit(), OperationType.DELETE, `workspaces/${uid}`);
+  }
+
+  // Re-create any missing default categories without flipping the one-way categoriesSeeded flag.
+  await seedDefaultCategoriesIfNeeded(uid, false);
+
+  const metaBatch = writeBatch(db);
+  metaBatch.update(userDocRef(uid), { syncVersion: increment(1), updatedAt: serverTimestamp() });
+  metaBatch.set(subDoc(uid, 'auditLogs', createIdempotencyKey()), auditPayload(uid, 'reset_workspace', 'workspace', uid));
+  await wrapFs(() => metaBatch.commit(), OperationType.UPDATE, `workspaces/${uid}`);
+}
+

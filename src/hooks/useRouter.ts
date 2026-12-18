@@ -3,6 +3,7 @@ import type { AppRoute } from '../shared/types.ts';
 
 const VALID_ROUTES = new Set<AppRoute>([
   '/',
+  '/welcome',
   '/auth',
   '/dashboard',
   '/transactions',
@@ -19,7 +20,7 @@ const VALID_ROUTES = new Set<AppRoute>([
 ]);
 
 export function isProtectedRoute(route: AppRoute): boolean {
-  return route !== '/' && route !== '/auth';
+  return route !== '/' && route !== '/welcome' && route !== '/auth';
 }
 
 function normalizePath(pathname: string): AppRoute {

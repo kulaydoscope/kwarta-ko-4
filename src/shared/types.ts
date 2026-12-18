@@ -1,4 +1,18 @@
-export type ThemePreference = 'light' | 'dark' | 'system';
+export type ThemePreference = 'light' | 'dark' | 'blue-dark' | 'system';
+export type ResolvedTheme = 'light' | 'dark' | 'blue-dark';
+export type AvatarStyle = 'obsidian' | 'slate' | 'cobalt' | 'indigo' | 'teal' | 'emerald' | 'amber' | 'rose';
+
+export const AVATAR_STYLES: ReadonlyArray<{ id: AvatarStyle; label: string; bg: string; fg: string }> = [
+  { id: 'obsidian', label: 'Obsidian', bg: '#111318', fg: '#F8FAFC' },
+  { id: 'slate', label: 'Slate', bg: '#3B4252', fg: '#F8FAFC' },
+  { id: 'cobalt', label: 'Cobalt', bg: '#0066CC', fg: '#FFFFFF' },
+  { id: 'indigo', label: 'Indigo', bg: '#3F51B5', fg: '#FFFFFF' },
+  { id: 'teal', label: 'Teal', bg: '#0F766E', fg: '#FFFFFF' },
+  { id: 'emerald', label: 'Emerald', bg: '#16794A', fg: '#FFFFFF' },
+  { id: 'amber', label: 'Amber', bg: '#B45309', fg: '#FFFFFF' },
+  { id: 'rose', label: 'Rose', bg: '#BE185D', fg: '#FFFFFF' },
+] as const;
+
 export type CurrencyCode = 'PHP' | 'USD' | 'EUR' | 'SGD' | 'JPY' | 'GBP';
 export type DateFormatPattern = 'MMM d, yyyy' | 'yyyy-MM-dd' | 'dd/MM/yyyy' | 'MM/dd/yyyy';
 
@@ -33,6 +47,7 @@ export interface DateRange {
 
 export type AppRoute =
   | '/'
+  | '/welcome'
   | '/auth'
   | '/dashboard'
   | '/transactions'
@@ -54,6 +69,7 @@ export interface UserProfile {
   email: string;
   workspaceName?: string;
   displayName: string;
+  avatarStyle?: AvatarStyle;
   photoUrl: string | null;
   authProvider: 'google' | 'password' | 'name';
   currencyCode: CurrencyCode;
@@ -62,6 +78,22 @@ export interface UserProfile {
   syncVersion: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface ImportBackupSummary {
+  added: number;
+  skipped: number;
+  counts: {
+    accounts: number;
+    categories: number;
+    transactions: number;
+    transfers: number;
+    upcomingExpenses: number;
+    budgets: number;
+    loans: number;
+    loanRepayments: number;
+    deliveries: number;
+  };
 }
 
 export interface AttachmentMeta {
@@ -230,7 +262,7 @@ export const INSTITUTION_PRESETS: InstitutionPreset[] = [
   { id: 'GoTyme Bank', name: 'GoTyme Bank', shortCode: 'GT', defaultType: 'bank', bgColor: '#0C3B3E', textColor: '#7FFFD4' },
   { id: 'BDO', name: 'BDO', shortCode: 'BDO', defaultType: 'bank', bgColor: '#00358E', textColor: '#FDE047' },
   { id: 'MariBank', name: 'MariBank', shortCode: 'MB', defaultType: 'bank', bgColor: '#D9531E', textColor: '#FFFFFF' },
-  { id: 'Custom', name: 'Custom account', shortCode: 'KK', defaultType: 'other', bgColor: '#0F6A4B', textColor: '#FFFFFF' },
+  { id: 'Custom', name: 'Custom account', shortCode: 'KK', defaultType: 'other', bgColor: '#111318', textColor: '#FFFFFF' },
 ];
 
 export const ACCOUNT_TYPE_LABELS: Record<AccountType, string> = {
@@ -283,7 +315,7 @@ export const DATE_FORMAT_OPTIONS: Array<{ value: DateFormatPattern; label: strin
 
 export const DEFAULT_CATEGORIES: Array<{ name: string; kind: CategoryKind; color: string; icon: string }> = [
   // Income
-  { name: 'Salary', kind: 'income', color: '#0F6A4B', icon: 'briefcase' },
+  { name: 'Salary', kind: 'income', color: '#16794A', icon: 'briefcase' },
   { name: 'Freelance', kind: 'income', color: '#1B7F6E', icon: 'laptop' },
   { name: 'Business', kind: 'income', color: '#2F6F4E', icon: 'store' },
   { name: 'Allowance', kind: 'income', color: '#3B7A57', icon: 'wallet' },
@@ -304,7 +336,7 @@ export const DEFAULT_CATEGORIES: Array<{ name: string; kind: CategoryKind; color
 ];
 
 export const CATEGORY_COLOR_SWATCHES = [
-  '#0F6A4B',
+  '#16794A',
   '#1B7F6E',
   '#4D7C0F',
   '#0369A1',

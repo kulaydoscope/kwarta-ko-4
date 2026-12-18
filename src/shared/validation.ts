@@ -5,6 +5,7 @@ export const LIMITS = {
   workspaceId: 67,
   workspaceName: 100,
   displayName: 100,
+  avatarStyle: 24,
   photoUrl: 512,
   email: 254,
   accountName: 80,
@@ -34,6 +35,7 @@ export const PATTERNS = {
   email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
   hexColor: /^#[0-9A-Fa-f]{6}$/,
   icon: /^[a-z0-9\-]+$/,
+  avatarStyle: /^[a-z0-9\-]+$/,
   date: /^\d{4}-\d{2}-\d{2}$/,
   auditToken: /^[a-z0-9_]+$/,
 } as const;
@@ -64,7 +66,7 @@ export function sanitizeOptionalText(value: string | undefined | null, maxLen: n
   return value.trim().slice(0, maxLen);
 }
 
-export function sanitizeHexColor(value: string | undefined | null, fallback = '#0F6A4B'): string {
+export function sanitizeHexColor(value: string | undefined | null, fallback = '#111318'): string {
   const trimmed = (value ?? '').trim();
   return PATTERNS.hexColor.test(trimmed) ? trimmed : fallback;
 }

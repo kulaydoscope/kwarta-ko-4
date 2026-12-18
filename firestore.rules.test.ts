@@ -28,6 +28,7 @@ test('blueprint maxLength bounds match validation.ts and firestore.rules verbati
   const checks: Array<[string, string, number]> = [
     ['WorkspaceProfile', 'workspaceName', LIMITS.workspaceName],
     ['WorkspaceProfile', 'displayName', LIMITS.displayName],
+    ['WorkspaceProfile', 'avatarStyle', LIMITS.avatarStyle],
     ['WorkspaceProfile', 'userId', LIMITS.workspaceId],
     ['UserProfile', 'displayName', LIMITS.displayName],
     ['UserProfile', 'photoUrl', LIMITS.photoUrl],
@@ -52,6 +53,10 @@ test('blueprint maxLength bounds match validation.ts and firestore.rules verbati
     const hasExactOrLe = rulesText.includes(`<= ${expected}`) || rulesText.includes(`== ${expected}`);
     assert.ok(hasExactOrLe, `rules missing <= ${expected} or == ${expected} for ${entity}.${prop}`);
   }
+  assert.ok(blueprint.entities.WorkspaceProfile.properties.theme.enum.includes('blue-dark'));
+  assert.ok(rulesText.includes("'blue-dark'"));
+  assert.match(rulesText, /isValidWorkspaceProfile[\s\S]*?hasOnly\([\s\S]*?'avatarStyle'/);
+  assert.match(rulesText, /affectedKeys\(\)\.hasOnly\(\['displayName', 'avatarStyle', 'currencyCode', 'dateFormat', 'theme', 'syncVersion', 'updatedAt'\]\)/);
 });
 
 test('no blanket allow read/list/write, roots non-enumerable & non-deletable, auditLogs append-only, PII isolated', () => {

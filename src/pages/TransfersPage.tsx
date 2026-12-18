@@ -180,12 +180,12 @@ export function TransfersPage() {
 
       <Surface padding="md" className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <p className="text-xs text-[#6B7570] dark:text-[#8B948F]">Total moved across recorded transfers</p>
-          <p className="mt-1 text-2xl font-semibold tabular-nums text-[#161A18] dark:text-[#F2F0EA]">
+          <p className="text-xs text-kk-muted">Total moved across recorded transfers</p>
+          <p className="mt-1 text-2xl font-semibold tabular-nums text-kk-ink">
             {formatCurrency(totalTransferred, currency)}
           </p>
         </div>
-        <p className="max-w-md text-xs leading-relaxed text-[#6B7570] dark:text-[#8B948F]">
+        <p className="max-w-md text-xs leading-relaxed text-kk-muted">
           Each transfer deducts from the source account and credits the destination account equally, keeping your total combined balance unchanged.
         </p>
       </Surface>
@@ -203,7 +203,7 @@ export function TransfersPage() {
             onAction={activeAccounts.length >= 2 ? openCreate : undefined}
           />
         ) : (
-          <ul className="divide-y divide-[#ECE8DE] dark:divide-[#29302C]">
+          <ul className="divide-y divide-kk-divider">
             {data.transfers.map((tr) => {
               const fromAcc = accMap.get(tr.fromAccountId);
               const toAcc = accMap.get(tr.toAccountId);
@@ -220,7 +220,7 @@ export function TransfersPage() {
                         color={fromAcc?.color}
                         size="sm"
                       />
-                      <ArrowRight className="h-3.5 w-3.5 text-[#7B8580]" aria-hidden="true" />
+                      <ArrowRight className="h-3.5 w-3.5 text-kk-muted" aria-hidden="true" />
                       <InstitutionMonogram
                         institution={toAcc?.institution ?? 'Custom'}
                         name={toAcc?.name}
@@ -229,10 +229,10 @@ export function TransfersPage() {
                       />
                     </div>
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-medium text-[#161A18] dark:text-[#F2F0EA]">
+                      <p className="truncate text-sm font-medium text-kk-ink">
                         {fromAcc?.name ?? 'Account'} to {toAcc?.name ?? 'Account'}
                       </p>
-                      <p className="truncate text-xs text-[#6B7570] dark:text-[#8B948F]">
+                      <p className="truncate text-xs text-kk-muted">
                         {formatDisplayDate(tr.transferDate, dateFmt)}
                         {tr.notes ? ` · ${tr.notes}` : ''}
                       </p>
@@ -240,7 +240,7 @@ export function TransfersPage() {
                   </div>
 
                   <div className="flex items-center justify-between gap-3 sm:justify-end">
-                    <p className="text-sm font-semibold tabular-nums text-[#161A18] dark:text-[#F2F0EA]">
+                    <p className="text-sm font-semibold tabular-nums text-kk-ink">
                       {formatCurrency(tr.amountCentavos, currency)}
                     </p>
                     <div className="flex items-center gap-1">
@@ -248,7 +248,7 @@ export function TransfersPage() {
                         type="button"
                         onClick={() => openEdit(tr)}
                         aria-label="Edit transfer"
-                        className="flex h-8 w-8 items-center justify-center rounded-lg text-[#5C6660] hover:bg-[#EFECE4] hover:text-[#161A18] dark:text-[#9DA6A1] dark:hover:bg-[#292F2C]"
+                        className="flex h-8 w-8 items-center justify-center rounded-lg text-kk-muted hover:bg-kk-surface-2 hover:text-kk-ink"
                       >
                         <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
@@ -256,7 +256,7 @@ export function TransfersPage() {
                         type="button"
                         onClick={() => setDeleting(tr)}
                         aria-label="Delete transfer"
-                        className="flex h-8 w-8 items-center justify-center rounded-lg text-[#5C6660] hover:bg-[#FCEAEA] hover:text-[#B91C1C] dark:text-[#9DA6A1] dark:hover:bg-[#3A1E1E] dark:hover:text-[#F87171]"
+                        className="flex h-8 w-8 items-center justify-center rounded-lg text-kk-muted hover:bg-kk-danger-soft hover:text-kk-danger "
                       >
                         <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>

@@ -53,13 +53,20 @@ interface DashboardPageProps {
   onPreviewAttachment: (meta: AttachmentMeta) => void;
 }
 
+function getTimeOfDayGreeting(): string {
+  const hour = new Date().getHours();
+  if (hour < 12) return 'Good morning';
+  if (hour < 18) return 'Good afternoon';
+  return 'Good evening';
+}
+
 export function DashboardPage({
   onNavigate,
   onAddTransaction,
   onEditTransaction,
   onPreviewAttachment,
 }: DashboardPageProps) {
-  const { data, resolvedDark } = useAuthData();
+  const { data, resolvedTheme } = useAuthData();
   const today = getTodayDateString();
   const [preset, setPreset] = useState<DateRangePreset>('monthly');
   const [customStart, setCustomStart] = useState(today.slice(0, 8) + '01');
@@ -117,20 +124,49 @@ export function DashboardPage({
 
   const firstName = data.user.displayName.trim().split(/\s+/)[0] || 'there';
   const hasAnyChartData = monthlySeries.some((p) => p.incomeCentavos > 0 || p.expenseCentavos > 0);
-  const gridStroke = resolvedDark ? '#272E2B' : '#ECE8DE';
-  const axisColor = resolvedDark ? '#8B948F' : '#6B7570';
-  const incomeFill = resolvedDark ? '#2FB584' : '#0F6A4B';
-  const expenseFill = resolvedDark ? '#707B75' : '#A8B0AB';
+  const chartPalette =
+    resolvedTheme === 'blue-dark'
+      ? {
+          grid: '#182947',
+          axis: '#8EA2C4',
+          income: '#5CA4FF',
+          expense: '#3B5580',
+          tooltipBg: '#0F1C33',
+          tooltipBorder: '#1E3256',
+          tooltipInk: '#EEF3FC',
+          cursor: 'rgba(92,164,255,0.08)',
+        }
+      : resolvedTheme === 'dark'
+        ? {
+            grid: '#1F232A',
+            axis: '#969CA8',
+            income: '#34C77B',
+            expense: '#5B6372',
+            tooltipBg: '#16181C',
+            tooltipBorder: '#252931',
+            tooltipInk: '#F3F4F6',
+            cursor: 'rgba(255,255,255,0.04)',
+          }
+        : {
+            grid: '#ECEEF2',
+            axis: '#5B606E',
+            income: '#16794A',
+            expense: '#9AA1B0',
+            tooltipBg: '#FFFFFF',
+            tooltipBorder: '#E3E5EB',
+            tooltipInk: '#111318',
+            cursor: 'rgba(0,102,204,0.05)',
+          };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 animate-kk-enter">
       <PageHeader
-        title={`Good day, ${firstName}`}
-        subtitle={`Financial overview reconciled from your saved ledger · ${range.label}`}
+        title={`${getTimeOfDayGreeting()}, ${firstName}.`}
+        subtitle={`${formatDisplayDate(today, dateFmt)} · Your financial overview · ${range.label}`}
         actions={
           <>
             <Button variant="secondary" size="sm" onClick={() => onAddTransaction('income')}>
-              <ArrowDownLeft className="h-4 w-4 text-[#0F6A4B] dark:text-[#3ECF9B]" aria-hidden="true" />
+              <ArrowDownLeft className="h-4 w-4 text-kk-positive" aria-hidden="true" />
               Add income
             </Button>
             <Button size="sm" onClick={() => onAddTransaction('expense')}>
@@ -155,48 +191,46 @@ export function DashboardPage({
 
       {/* Primary KPI row */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Surface padding="md" className="kk-contour-surface">
-          <p className="text-xs font-medium text-[#5C6660] dark:text-[#9DA6A1]">Available balance</p>
-          <p className="mt-2 text-2xl font-semibold tracking-tight tabular-nums text-[#161A18] dark:text-[#F2F0EA] sm:text-[28px]">
+        <Surface padding="md" className="kk-card-glow">
+          <p className="text-xs font-medium text-kk-muted">Available balance</p>
+          <p className="mt-2 font-display text-[28px] font-medium tracking-[-0.03em] tabular-nums text-kk-ink sm:text-[30px]">
             {formatCurrency(metrics.totalAvailableBalanceCentavos, currency)}
           </p>
-          <p className="mt-1.5 text-xs text-[#6B7570] dark:text-[#8B948F] tabular-nums">
+          <p className="mt-1.5 text-xs text-kk-muted tabular-nums">
             Across {activeAccounts.length} active {activeAccounts.length === 1 ? 'account' : 'accounts'}
           </p>
         </Surface>
 
         <Surface padding="md">
-          <p className="text-xs font-medium text-[#5C6660] dark:text-[#9DA6A1]">Projected remaining</p>
+          <p className="text-xs font-medium text-kk-muted">Projected remaining</p>
           <p
-            className={`mt-2 text-2xl font-semibold tracking-tight tabular-nums sm:text-[28px] ${
-              metrics.projectedRemainingBalanceCentavos < 0
-                ? 'text-[#B91C1C] dark:text-[#F87171]'
-                : 'text-[#161A18] dark:text-[#F2F0EA]'
+            className={`mt-2 font-display text-2xl font-medium tracking-[-0.03em] tabular-nums sm:text-[26px] ${
+              metrics.projectedRemainingBalanceCentavos < 0 ? 'text-kk-danger' : 'text-kk-ink'
             }`}
           >
             {formatCurrency(metrics.projectedRemainingBalanceCentavos, currency)}
           </p>
-          <p className="mt-1.5 text-xs text-[#6B7570] dark:text-[#8B948F]">
+          <p className="mt-1.5 text-xs text-kk-muted">
             After unpaid &amp; upcoming bills
           </p>
         </Surface>
 
         <Surface padding="md">
-          <p className="text-xs font-medium text-[#5C6660] dark:text-[#9DA6A1]">Total income</p>
-          <p className="mt-2 text-2xl font-semibold tracking-tight tabular-nums text-[#0F6A4B] dark:text-[#3ECF9B] sm:text-[28px]">
+          <p className="text-xs font-medium text-kk-muted">Total income</p>
+          <p className="mt-2 font-display text-2xl font-medium tracking-[-0.03em] tabular-nums text-kk-positive sm:text-[26px]">
             {formatCurrency(metrics.totalIncomeCentavos, currency)}
           </p>
-          <p className="mt-1.5 text-xs text-[#6B7570] dark:text-[#8B948F] tabular-nums">
+          <p className="mt-1.5 text-xs text-kk-muted tabular-nums">
             {range.label} · excludes transfers
           </p>
         </Surface>
 
         <Surface padding="md">
-          <p className="text-xs font-medium text-[#5C6660] dark:text-[#9DA6A1]">Actual expenses</p>
-          <p className="mt-2 text-2xl font-semibold tracking-tight tabular-nums text-[#161A18] dark:text-[#F2F0EA] sm:text-[28px]">
+          <p className="text-xs font-medium text-kk-muted">Actual expenses</p>
+          <p className="mt-2 font-display text-2xl font-medium tracking-[-0.03em] tabular-nums text-kk-ink sm:text-[26px]">
             {formatCurrency(metrics.totalActualExpensesCentavos, currency)}
           </p>
-          <p className="mt-1.5 text-xs text-[#6B7570] dark:text-[#8B948F] tabular-nums">
+          <p className="mt-1.5 text-xs text-kk-muted tabular-nums">
             Paid only · {range.label}
           </p>
         </Surface>
@@ -204,26 +238,26 @@ export function DashboardPage({
 
       {/* Secondary reconciliation strip */}
       <Surface padding="none" className="overflow-hidden">
-        <div className="grid grid-cols-2 divide-y divide-[#ECE8DE] dark:divide-[#29302C] lg:grid-cols-4 lg:divide-x lg:divide-y-0">
+        <div className="grid grid-cols-2 divide-y divide-kk-divider lg:grid-cols-4 lg:divide-x lg:divide-y-0">
           <button
             type="button"
             onClick={() => onNavigate('/transfers')}
-            className="flex flex-col items-start px-5 py-4 text-left transition-colors hover:bg-[#FAF9F5] dark:hover:bg-[#222725]"
+            className="flex flex-col items-start px-5 py-4 text-left transition-colors hover:bg-kk-surface-hover"
           >
-            <span className="text-xs text-[#6B7570] dark:text-[#8B948F]">Transfers moved</span>
-            <span className="mt-1 text-base font-semibold tabular-nums text-[#161A18] dark:text-[#F2F0EA]">
+            <span className="text-xs text-kk-muted">Transfers moved</span>
+            <span className="mt-1 text-base font-semibold tabular-nums text-kk-ink">
               {formatCurrency(metrics.totalTransfersCentavos, currency)}
             </span>
-            <span className="mt-0.5 text-[11px] text-[#6B7570] dark:text-[#8B948F]">Tracked separately</span>
+            <span className="mt-0.5 text-[11px] text-kk-muted">Tracked separately</span>
           </button>
 
           <button
             type="button"
             onClick={() => onNavigate('/expenses')}
-            className="flex flex-col items-start border-l border-[#ECE8DE] px-5 py-4 text-left transition-colors hover:bg-[#FAF9F5] dark:border-[#29302C] dark:hover:bg-[#222725] lg:border-l-0"
+            className="flex flex-col items-start border-l border-kk-divider px-5 py-4 text-left transition-colors hover:bg-kk-surface-hover lg:border-l-0"
           >
-            <span className="text-xs text-[#6B7570] dark:text-[#8B948F]">Unpaid expenses</span>
-            <span className="mt-1 text-base font-semibold tabular-nums text-[#161A18] dark:text-[#F2F0EA]">
+            <span className="text-xs text-kk-muted">Unpaid expenses</span>
+            <span className="mt-1 text-base font-medium tabular-nums text-kk-ink">
               {formatCurrency(metrics.unpaidExpensesCentavos, currency)}
             </span>
             <StatusText tone={metrics.unpaidExpensesCount > 0 ? 'warning' : 'neutral'} className="mt-0.5">
@@ -234,10 +268,10 @@ export function DashboardPage({
           <button
             type="button"
             onClick={() => onNavigate('/upcoming')}
-            className="flex flex-col items-start px-5 py-4 text-left transition-colors hover:bg-[#FAF9F5] dark:hover:bg-[#222725]"
+            className="flex flex-col items-start px-5 py-4 text-left transition-colors hover:bg-kk-surface-hover"
           >
-            <span className="text-xs text-[#6B7570] dark:text-[#8B948F]">Upcoming bills</span>
-            <span className="mt-1 text-base font-semibold tabular-nums text-[#161A18] dark:text-[#F2F0EA]">
+            <span className="text-xs text-kk-muted">Upcoming bills</span>
+            <span className="mt-1 text-base font-medium tabular-nums text-kk-ink">
               {formatCurrency(metrics.upcomingExpensesCentavos, currency)}
             </span>
             <StatusText tone={metrics.overdueUpcomingCount > 0 ? 'danger' : 'neutral'} className="mt-0.5">
@@ -250,13 +284,13 @@ export function DashboardPage({
           <button
             type="button"
             onClick={() => onNavigate('/deliveries')}
-            className="flex flex-col items-start border-l border-[#ECE8DE] px-5 py-4 text-left transition-colors hover:bg-[#FAF9F5] dark:border-[#29302C] dark:hover:bg-[#222725] lg:border-l-0"
+            className="flex flex-col items-start border-l border-kk-divider px-5 py-4 text-left transition-colors hover:bg-kk-surface-hover lg:border-l-0"
           >
-            <span className="text-xs text-[#6B7570] dark:text-[#8B948F]">Active deliveries</span>
-            <span className="mt-1 text-base font-semibold tabular-nums text-[#161A18] dark:text-[#F2F0EA]">
+            <span className="text-xs text-kk-muted">Active deliveries</span>
+            <span className="mt-1 text-base font-semibold tabular-nums text-kk-ink">
               {metrics.deliveriesActiveCount} {metrics.deliveriesActiveCount === 1 ? 'parcel' : 'parcels'}
             </span>
-            <span className="mt-0.5 text-[11px] tabular-nums text-[#6B7570] dark:text-[#8B948F]">
+            <span className="mt-0.5 text-[11px] tabular-nums text-kk-muted">
               {formatCurrency(metrics.deliveriesActiveTotalCentavos, currency)} tracked value
             </span>
           </button>
@@ -267,10 +301,10 @@ export function DashboardPage({
       {data.accounts.length === 0 && (
         <Surface padding="md" className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h2 className="text-base font-semibold text-[#161A18] dark:text-[#F2F0EA]">
+            <h2 className="text-base font-semibold text-kk-ink">
               Start by adding your first account
             </h2>
-            <p className="mt-1 text-sm text-[#5C6660] dark:text-[#9DA6A1]">
+            <p className="mt-1 text-sm text-kk-muted">
               Add BPI, GCash, GoTyme Bank, BDO, MariBank, or a custom cash/savings wallet. All balances compute automatically from your saved entries.
             </p>
           </div>
@@ -288,20 +322,20 @@ export function DashboardPage({
         <Surface padding="md" className="min-w-0 lg:col-span-7">
           <div className="mb-4 flex items-center justify-between gap-3">
             <div>
-              <h2 className="text-base font-semibold text-[#161A18] dark:text-[#F2F0EA]">
+              <h2 className="text-base font-semibold text-kk-ink">
                 Cash flow (6 months)
               </h2>
-              <p className="text-xs text-[#6B7570] dark:text-[#8B948F]">
+              <p className="text-xs text-kk-muted">
                 Paid income compared with paid expenses
               </p>
             </div>
-            <div className="flex items-center gap-4 text-xs text-[#5C6660] dark:text-[#9DA6A1]">
+            <div className="flex items-center gap-4 text-xs text-kk-muted">
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-xs bg-[#0F6A4B] dark:bg-[#2FB584]" aria-hidden="true" />
+                <span className="h-2.5 w-2.5 rounded-xs" style={{ backgroundColor: chartPalette.income }} aria-hidden="true" />
                 Income
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-xs bg-[#A8B0AB] dark:bg-[#707B75]" aria-hidden="true" />
+                <span className="h-2.5 w-2.5 rounded-xs" style={{ backgroundColor: chartPalette.expense }} aria-hidden="true" />
                 Expenses
               </span>
             </div>
@@ -311,36 +345,36 @@ export function DashboardPage({
             <div className="h-64 w-full min-w-0">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={monthlySeries} margin={{ top: 8, right: 8, left: -12, bottom: 0 }} barGap={4}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={gridStroke} />
-                  <XAxis dataKey="label" tick={{ fill: axisColor, fontSize: 12 }} axisLine={false} tickLine={false} />
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={chartPalette.grid} />
+                  <XAxis dataKey="label" tick={{ fill: chartPalette.axis, fontSize: 12 }} axisLine={false} tickLine={false} />
                   <YAxis
-                    tick={{ fill: axisColor, fontSize: 11 }}
+                    tick={{ fill: chartPalette.axis, fontSize: 11 }}
                     axisLine={false}
                     tickLine={false}
                     tickFormatter={(v: number) => formatCurrency(Math.round(v * 100), currency, { compact: true })}
                   />
                   <Tooltip
-                    cursor={{ fill: resolvedDark ? 'rgba(255,255,255,0.04)' : 'rgba(15,106,75,0.05)' }}
+                    cursor={{ fill: chartPalette.cursor }}
                     contentStyle={{
-                      backgroundColor: resolvedDark ? '#1D211F' : '#FFFFFF',
-                      borderColor: resolvedDark ? '#2F3733' : '#E4E0D5',
+                      backgroundColor: chartPalette.tooltipBg,
+                      borderColor: chartPalette.tooltipBorder,
                       borderRadius: '12px',
                       fontSize: '12px',
-                      color: resolvedDark ? '#F2F0EA' : '#161A18',
+                      color: chartPalette.tooltipInk,
                     }}
                     formatter={(value: unknown, name: unknown) => [
                       formatCurrency(Math.round(Number(value || 0) * 100), currency),
                       name === 'income' ? 'Income' : 'Expenses',
                     ]}
                   />
-                  <Bar dataKey="income" fill={incomeFill} radius={[5, 5, 0, 0]} maxBarSize={26} />
-                  <Bar dataKey="expense" fill={expenseFill} radius={[5, 5, 0, 0]} maxBarSize={26} />
+                  <Bar dataKey="income" fill={chartPalette.income} radius={[5, 5, 0, 0]} maxBarSize={26} />
+                  <Bar dataKey="expense" fill={chartPalette.expense} radius={[5, 5, 0, 0]} maxBarSize={26} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
           ) : (
-            <div className="flex h-64 items-center justify-center rounded-xl bg-[#FAF9F5] px-4 text-center dark:bg-[#171B19]">
-              <p className="max-w-xs text-sm text-[#6B7570] dark:text-[#8B948F]">
+            <div className="flex h-64 items-center justify-center rounded-xl bg-kk-bg px-4 text-center">
+              <p className="max-w-xs text-sm text-kk-muted">
                 Monthly bars appear automatically once you record paid income or expenses.
               </p>
             </div>
@@ -350,10 +384,10 @@ export function DashboardPage({
         <Surface padding="md" className="min-w-0 lg:col-span-5">
           <div className="mb-4 flex items-center justify-between gap-2">
             <div>
-              <h2 className="text-base font-semibold text-[#161A18] dark:text-[#F2F0EA]">
+              <h2 className="text-base font-semibold text-kk-ink">
                 Spending by category
               </h2>
-              <p className="text-xs text-[#6B7570] dark:text-[#8B948F]">{range.label} · paid expenses</p>
+              <p className="text-xs text-kk-muted">{range.label} · paid expenses</p>
             </div>
             <Button variant="ghost" size="sm" onClick={() => onNavigate('/reports')}>
               Reports
@@ -366,13 +400,13 @@ export function DashboardPage({
               {expenseBreakdown.map((item) => (
                 <li key={item.categoryId ?? 'uncat'} className="space-y-1.5">
                   <div className="flex items-center justify-between gap-3 text-sm">
-                    <span className="truncate font-medium text-[#161A18] dark:text-[#F2F0EA]">{item.name}</span>
-                    <span className="shrink-0 tabular-nums text-[#454E49] dark:text-[#C2C9C5]">
+                    <span className="truncate font-medium text-kk-ink">{item.name}</span>
+                    <span className="shrink-0 tabular-nums text-kk-ink-2 ">
                       {formatCurrency(item.amountCentavos, currency)}{' '}
-                      <span className="text-xs text-[#6B7570] dark:text-[#8B948F]">· {item.percentage}%</span>
+                      <span className="text-xs text-kk-muted">· {item.percentage}%</span>
                     </span>
                   </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#EFECE4] dark:bg-[#272D2A]">
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-kk-track">
                     <div
                       className="h-full rounded-full"
                       style={{ width: `${Math.min(100, Math.max(2, item.percentage))}%`, backgroundColor: item.color }}
@@ -382,8 +416,8 @@ export function DashboardPage({
               ))}
             </ul>
           ) : (
-            <div className="flex h-56 items-center justify-center rounded-xl bg-[#FAF9F5] px-4 text-center dark:bg-[#171B19]">
-              <p className="max-w-xs text-sm text-[#6B7570] dark:text-[#8B948F]">
+            <div className="flex h-56 items-center justify-center rounded-xl bg-kk-bg px-4 text-center">
+              <p className="max-w-xs text-sm text-kk-muted">
                 No paid expenses recorded in {range.label}.
               </p>
             </div>
@@ -395,8 +429,8 @@ export function DashboardPage({
       <Surface padding="md">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-base font-semibold text-[#161A18] dark:text-[#F2F0EA]">Accounts</h2>
-            <p className="text-xs text-[#6B7570] dark:text-[#8B948F]">
+            <h2 className="text-base font-semibold text-kk-ink">Accounts</h2>
+            <p className="text-xs text-kk-muted">
               Derived live from opening balances, paid entries, and transfers
             </p>
           </div>
@@ -420,12 +454,12 @@ export function DashboardPage({
                   key={acc.id}
                   type="button"
                   onClick={() => onNavigate('/accounts')}
-                  className="flex items-center gap-3 rounded-xl bg-[#FAF9F5] px-3.5 py-3 text-left transition-colors hover:bg-[#EFECE4] dark:bg-[#171B19] dark:hover:bg-[#232926]"
+                  className="flex items-center gap-3 rounded-xl bg-kk-bg px-3.5 py-3 text-left transition-colors hover:bg-kk-surface-2"
                 >
                   <InstitutionMonogram institution={acc.institution} name={acc.name} color={acc.color} size="md" />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-xs font-medium text-[#5C6660] dark:text-[#9DA6A1]">{acc.name}</p>
-                    <p className="truncate text-sm font-semibold tabular-nums text-[#161A18] dark:text-[#F2F0EA]">
+                    <p className="truncate text-xs font-medium text-kk-muted">{acc.name}</p>
+                    <p className="truncate text-sm font-semibold tabular-nums text-kk-ink">
                       {formatCurrency(bal, currency)}
                     </p>
                   </div>
@@ -434,15 +468,15 @@ export function DashboardPage({
             })}
           </div>
         ) : (
-          <p className="text-sm text-[#6B7570] dark:text-[#8B948F]">No accounts added yet.</p>
+          <p className="text-sm text-kk-muted">No accounts added yet.</p>
         )}
       </Surface>
 
       {/* Recent Transactions + Upcoming & Budgets */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <Surface padding="none" className="min-w-0 lg:col-span-7">
-          <div className="flex items-center justify-between gap-3 border-b border-[#ECE8DE] px-5 py-4 dark:border-[#29302C] sm:px-6">
-            <h2 className="text-base font-semibold text-[#161A18] dark:text-[#F2F0EA]">Recent transactions</h2>
+          <div className="flex items-center justify-between gap-3 border-b border-kk-divider px-5 py-4 sm:px-6">
+            <h2 className="text-base font-semibold text-kk-ink">Recent transactions</h2>
             <Button variant="ghost" size="sm" onClick={() => onNavigate('/transactions')}>
               View all
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -450,26 +484,26 @@ export function DashboardPage({
           </div>
 
           {recentTransactions.length > 0 ? (
-            <ul className="divide-y divide-[#ECE8DE] dark:divide-[#29302C]">
+            <ul className="divide-y divide-kk-divider">
               {recentTransactions.map((tx) => {
                 const cat = tx.categoryId ? catMap.get(tx.categoryId) : undefined;
                 const acc = tx.accountId ? accMap.get(tx.accountId) : undefined;
                 const isIncome = tx.kind === 'income';
                 return (
-                  <li key={tx.id} className="flex items-center justify-between gap-2 px-5 py-3.5 transition-colors hover:bg-[#FAF9F5] dark:hover:bg-[#222725] sm:px-6">
+                  <li key={tx.id} className="flex items-center justify-between gap-2 px-5 py-3.5 transition-colors hover:bg-kk-surface-hover sm:px-6">
                     <button
                       type="button"
                       onClick={() => onEditTransaction(tx)}
-                      className="flex min-w-0 flex-1 items-center gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F6A4B] rounded-lg"
+                      className="flex min-w-0 flex-1 items-center gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kk-accent rounded-lg"
                     >
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#F2EFE8] text-[#454E49] dark:bg-[#252B28] dark:text-[#C2C9C5]">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-kk-surface-2 text-kk-ink-2 ">
                         <CategoryIcon name={cat?.icon} className="h-4 w-4" />
                       </span>
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-medium text-[#161A18] dark:text-[#F2F0EA]">
+                        <p className="truncate text-sm font-medium text-kk-ink">
                           {tx.title}
                         </p>
-                        <p className="truncate text-xs text-[#6B7570] dark:text-[#8B948F]">
+                        <p className="truncate text-xs text-kk-muted">
                           {cat?.name ?? 'Uncategorized'} · {acc?.name ?? 'Unassigned'} ·{' '}
                           {formatDisplayDate(tx.transactionDate, dateFmt)}
                         </p>
@@ -480,14 +514,14 @@ export function DashboardPage({
                       <button
                         type="button"
                         onClick={() => onEditTransaction(tx)}
-                        className="text-right focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F6A4B] rounded-md"
+                        className="text-right focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kk-accent rounded-md"
                       >
                         <p
                           className={`text-sm font-semibold tabular-nums ${
-                            isIncome
-                              ? 'text-[#0F6A4B] dark:text-[#3ECF9B]'
-                              : 'text-[#161A18] dark:text-[#F2F0EA]'
-                          }`}
+ isIncome
+ ? 'text-kk-positive'
+ : 'text-kk-ink'
+ }`}
                         >
                           {isIncome ? '+' : '-'}
                           {formatCurrency(tx.amountCentavos, currency)}
@@ -513,24 +547,24 @@ export function DashboardPage({
 
         <div className="space-y-6 lg:col-span-5">
           <Surface padding="none">
-            <div className="flex items-center justify-between gap-2 border-b border-[#ECE8DE] px-5 py-4 dark:border-[#29302C]">
-              <h2 className="text-base font-semibold text-[#161A18] dark:text-[#F2F0EA]">Upcoming bills</h2>
+            <div className="flex items-center justify-between gap-2 border-b border-kk-divider px-5 py-4">
+              <h2 className="text-base font-semibold text-kk-ink">Upcoming bills</h2>
               <Button variant="ghost" size="sm" onClick={() => onNavigate('/upcoming')}>
                 Open
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </Button>
             </div>
             {upcomingDue.length > 0 ? (
-              <ul className="divide-y divide-[#ECE8DE] dark:divide-[#29302C]">
+              <ul className="divide-y divide-kk-divider">
                 {upcomingDue.map((item) => {
                   const status = getUpcomingDerivedStatus(item, today);
                   return (
                     <li key={item.id} className="flex items-center justify-between gap-3 px-5 py-3">
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-medium text-[#161A18] dark:text-[#F2F0EA]">
+                        <p className="truncate text-sm font-medium text-kk-ink">
                           {item.description}
                         </p>
-                        <p className="text-xs text-[#6B7570] dark:text-[#8B948F]">
+                        <p className="text-xs text-kk-muted">
                           Due {formatDisplayDate(item.dueDate, dateFmt)} ·{' '}
                           <StatusText
                             tone={status === 'overdue' ? 'danger' : status === 'due_today' ? 'warning' : 'neutral'}
@@ -539,7 +573,7 @@ export function DashboardPage({
                           </StatusText>
                         </p>
                       </div>
-                      <p className="shrink-0 text-sm font-semibold tabular-nums text-[#161A18] dark:text-[#F2F0EA]">
+                      <p className="shrink-0 text-sm font-semibold tabular-nums text-kk-ink">
                         {formatCurrency(item.amountCentavos, currency)}
                       </p>
                     </li>
@@ -547,7 +581,7 @@ export function DashboardPage({
                 })}
               </ul>
             ) : (
-              <p className="px-5 py-6 text-sm text-[#6B7570] dark:text-[#8B948F]">
+              <p className="px-5 py-6 text-sm text-kk-muted">
                 No upcoming bills pending.
               </p>
             )}
@@ -555,7 +589,7 @@ export function DashboardPage({
 
           <Surface padding="md">
             <div className="mb-3 flex items-center justify-between gap-2">
-              <h2 className="text-base font-semibold text-[#161A18] dark:text-[#F2F0EA]">Budget snapshot</h2>
+              <h2 className="text-base font-semibold text-kk-ink">Budget snapshot</h2>
               <Button variant="ghost" size="sm" onClick={() => onNavigate('/budgets')}>
                 Manage
               </Button>
@@ -565,22 +599,22 @@ export function DashboardPage({
                 {budgets.map((b) => (
                   <li key={b.budget.id} className="space-y-1">
                     <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="truncate font-medium text-[#161A18] dark:text-[#F2F0EA]">
+                      <span className="truncate font-medium text-kk-ink">
                         {b.categoryName}
                       </span>
-                      <span className="shrink-0 tabular-nums text-[#5C6660] dark:text-[#9DA6A1]">
+                      <span className="shrink-0 tabular-nums text-kk-muted">
                         {formatCurrency(b.spentCentavos, currency)} / {formatCurrency(b.budget.amountCentavos, currency)}
                       </span>
                     </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#EFECE4] dark:bg-[#272D2A]">
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-kk-track">
                       <div
                         className={`h-full rounded-full ${
-                          b.status === 'exceeded'
-                            ? 'bg-[#B91C1C]'
-                            : b.status === 'warning'
-                              ? 'bg-[#B45309]'
-                              : 'bg-[#0F6A4B] dark:bg-[#2FB584]'
-                        }`}
+ b.status === 'exceeded'
+ ? 'bg-kk-danger'
+ : b.status === 'warning'
+ ? 'bg-kk-warning'
+ : 'bg-kk-positive'
+ }`}
                         style={{ width: `${Math.min(100, b.percentUsed)}%` }}
                       />
                     </div>
@@ -588,34 +622,34 @@ export function DashboardPage({
                 ))}
               </ul>
             ) : (
-              <p className="text-sm text-[#6B7570] dark:text-[#8B948F]">
+              <p className="text-sm text-kk-muted">
                 No spending budgets set yet.
               </p>
             )}
 
             {(metrics.loansBorrowedOutstandingCentavos > 0 || metrics.loansLentOutstandingCentavos > 0) && (
-              <div className="mt-4 flex items-center justify-between gap-3 border-t border-[#ECE8DE] pt-3 text-xs dark:border-[#29302C]">
-                <span className="text-[#6B7570] dark:text-[#8B948F]">
+              <div className="mt-4 flex items-center justify-between gap-3 border-t border-kk-divider pt-3 text-xs">
+                <span className="text-kk-muted">
                   Loans · Borrowed{' '}
-                  <strong className="font-semibold tabular-nums text-[#161A18] dark:text-[#F2F0EA]">
+                  <strong className="font-semibold tabular-nums text-kk-ink">
                     {formatCurrency(metrics.loansBorrowedOutstandingCentavos, currency)}
                   </strong>
                   {' · '}Lent{' '}
-                  <strong className="font-semibold tabular-nums text-[#161A18] dark:text-[#F2F0EA]">
+                  <strong className="font-semibold tabular-nums text-kk-ink">
                     {formatCurrency(metrics.loansLentOutstandingCentavos, currency)}
                   </strong>
                 </span>
                 <button
                   type="button"
                   onClick={() => onNavigate('/loans')}
-                  className="shrink-0 font-medium text-[#0F6A4B] hover:underline dark:text-[#3ECF9B]"
+                  className="shrink-0 font-medium text-kk-accent-ink hover:underline"
                 >
                   View
                 </button>
               </div>
             )}
 
-            <div className="mt-4 flex flex-wrap gap-2 border-t border-[#ECE8DE] pt-3 dark:border-[#29302C]">
+            <div className="mt-4 flex flex-wrap gap-2 border-t border-kk-divider pt-3">
               <Button variant="ghost" size="sm" onClick={() => onNavigate('/transfers')}>
                 <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
                 Record transfer

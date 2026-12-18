@@ -2,7 +2,7 @@
   "entities": {
     "WorkspaceProfile": {
       "title": "WorkspaceProfile",
-      "description": "Non-PII workspace profile keyed by a deterministic SHA-256 workspace ID derived from the user-entered sync name (no email, phone, or password stored).",
+      "description": "Non-PII isolated workspace profile keyed by a 256-bit workspace ID (no email, phone, or password stored). New workspaces use cryptographically random IDs; legacy workspaces keep their SHA-256 sync-name ID.",
       "type": "object",
       "properties": {
         "userId": {
@@ -22,6 +22,12 @@
           "minLength": 1,
           "maxLength": 100
         },
+        "avatarStyle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "enum": ["obsidian", "slate", "cobalt", "indigo", "teal", "emerald", "amber", "rose"]
+        },
         "authProvider": {
           "type": "string",
           "enum": ["name"]
@@ -36,7 +42,7 @@
         },
         "theme": {
           "type": "string",
-          "enum": ["light", "dark", "system"]
+          "enum": ["light", "dark", "blue-dark", "system"]
         },
         "categoriesSeeded": {
           "type": "boolean"

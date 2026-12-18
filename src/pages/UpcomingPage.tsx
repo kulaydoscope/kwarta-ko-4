@@ -302,29 +302,29 @@ export function UpcomingPage({ onEditTransaction }: UpcomingPageProps) {
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <Surface padding="md">
-          <p className="text-xs text-[#6B7570] dark:text-[#8B948F]">Scheduled</p>
-          <p className="mt-1.5 text-2xl font-semibold tabular-nums text-[#161A18] dark:text-[#F2F0EA]">
+          <p className="text-xs text-kk-muted">Scheduled</p>
+          <p className="mt-1.5 text-2xl font-semibold tabular-nums text-kk-ink">
             {formatCurrency(scheduledTotal, currency)}
           </p>
-          <p className="mt-1 text-xs text-[#6B7570] dark:text-[#8B948F]">{scheduledCount} pending</p>
+          <p className="mt-1 text-xs text-kk-muted">{scheduledCount} pending</p>
         </Surface>
         <Surface padding="md">
-          <p className="text-xs text-[#6B7570] dark:text-[#8B948F]">Overdue</p>
+          <p className="text-xs text-kk-muted">Overdue</p>
           <p
             className={`mt-1.5 text-2xl font-semibold tabular-nums ${
-              overdueCount > 0 ? 'text-[#B91C1C] dark:text-[#F87171]' : 'text-[#161A18] dark:text-[#F2F0EA]'
-            }`}
+ overdueCount > 0 ? 'text-kk-danger' : 'text-kk-ink'
+ }`}
           >
             {formatCurrency(overdueTotal, currency)}
           </p>
-          <p className="mt-1 text-xs text-[#6B7570] dark:text-[#8B948F]">{overdueCount} past due</p>
+          <p className="mt-1 text-xs text-kk-muted">{overdueCount} past due</p>
         </Surface>
         <Surface padding="md">
-          <p className="text-xs text-[#6B7570] dark:text-[#8B948F]">Unpaid expenses</p>
-          <p className="mt-1.5 text-2xl font-semibold tabular-nums text-[#A15007] dark:text-[#FBBF24]">
+          <p className="text-xs text-kk-muted">Unpaid expenses</p>
+          <p className="mt-1.5 text-2xl font-semibold tabular-nums text-kk-warning">
             {formatCurrency(unpaidTxTotal, currency)}
           </p>
-          <p className="mt-1 text-xs text-[#6B7570] dark:text-[#8B948F]">
+          <p className="mt-1 text-xs text-kk-muted">
             {unpaidExpenses.length} open ledger {unpaidExpenses.length === 1 ? 'entry' : 'entries'}
           </p>
         </Surface>
@@ -352,15 +352,15 @@ export function UpcomingPage({ onEditTransaction }: UpcomingPageProps) {
               description="Every expense recorded in your ledger is currently marked paid."
             />
           ) : (
-            <ul className="divide-y divide-[#ECE8DE] dark:divide-[#29302C]">
+            <ul className="divide-y divide-kk-divider">
               {unpaidExpenses.map((tx) => (
                 <li
                   key={tx.id}
                   className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6"
                 >
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-[#161A18] dark:text-[#F2F0EA]">{tx.title}</p>
-                    <p className="text-xs text-[#6B7570] dark:text-[#8B948F]">
+                    <p className="truncate text-sm font-medium text-kk-ink">{tx.title}</p>
+                    <p className="text-xs text-kk-muted">
                       {tx.categoryId ? catMap.get(tx.categoryId)?.name ?? 'Uncategorized' : 'Uncategorized'} ·{' '}
                       {tx.accountId ? accMap.get(tx.accountId)?.name ?? 'Unassigned' : 'No account assigned'} ·{' '}
                       {formatDisplayDate(tx.transactionDate, dateFmt)} ·{' '}
@@ -368,7 +368,7 @@ export function UpcomingPage({ onEditTransaction }: UpcomingPageProps) {
                     </p>
                   </div>
                   <div className="flex items-center justify-between gap-3 sm:justify-end">
-                    <p className="text-sm font-semibold tabular-nums text-[#161A18] dark:text-[#F2F0EA]">
+                    <p className="text-sm font-semibold tabular-nums text-kk-ink">
                       {formatCurrency(tx.amountCentavos, currency)}
                     </p>
                     <Button
@@ -377,7 +377,7 @@ export function UpcomingPage({ onEditTransaction }: UpcomingPageProps) {
                       loading={markingTxId === tx.id}
                       onClick={() => void handleMarkUnpaidTxPaid(tx)}
                     >
-                      <Check className="h-3.5 w-3.5 text-[#0F6A4B] dark:text-[#3ECF9B]" aria-hidden="true" />
+                      <Check className="h-3.5 w-3.5 text-kk-positive" aria-hidden="true" />
                       Mark paid
                     </Button>
                   </div>
@@ -403,7 +403,7 @@ export function UpcomingPage({ onEditTransaction }: UpcomingPageProps) {
             onAction={tab === 'open' ? openCreate : undefined}
           />
         ) : (
-          <ul className="divide-y divide-[#ECE8DE] dark:divide-[#29302C]">
+          <ul className="divide-y divide-kk-divider">
             {visibleUpcoming.map((item) => {
               const status = getUpcomingDerivedStatus(item, today);
               const cat = item.categoryId ? catMap.get(item.categoryId) : undefined;
@@ -414,10 +414,10 @@ export function UpcomingPage({ onEditTransaction }: UpcomingPageProps) {
                   className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6"
                 >
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-[#161A18] dark:text-[#F2F0EA]">
+                    <p className="truncate text-sm font-medium text-kk-ink">
                       {item.description}
                     </p>
-                    <p className="mt-0.5 text-xs text-[#6B7570] dark:text-[#8B948F]">
+                    <p className="mt-0.5 text-xs text-kk-muted">
                       {cat?.name ?? 'Uncategorized'} · {acc?.name ?? 'Any account'} · Due{' '}
                       {formatDisplayDate(item.dueDate, dateFmt)} ·{' '}
                       <StatusText
@@ -441,17 +441,17 @@ export function UpcomingPage({ onEditTransaction }: UpcomingPageProps) {
                       </StatusText>
                     </p>
                     {item.notes && (
-                      <p className="mt-1 truncate text-xs text-[#7B8580] dark:text-[#86908B]">{item.notes}</p>
+                      <p className="mt-1 truncate text-xs text-kk-muted ">{item.notes}</p>
                     )}
                   </div>
 
                   <div className="flex items-center justify-between gap-2 sm:justify-end">
-                    <p className="text-sm font-semibold tabular-nums text-[#161A18] dark:text-[#F2F0EA]">
+                    <p className="text-sm font-semibold tabular-nums text-kk-ink">
                       {formatCurrency(item.amountCentavos, currency)}
                     </p>
                     {status !== 'paid' && (
                       <Button size="sm" variant="secondary" onClick={() => openPay(item)}>
-                        <Check className="h-3.5 w-3.5 text-[#0F6A4B] dark:text-[#3ECF9B]" aria-hidden="true" />
+                        <Check className="h-3.5 w-3.5 text-kk-positive" aria-hidden="true" />
                         Mark paid
                       </Button>
                     )}
@@ -460,7 +460,7 @@ export function UpcomingPage({ onEditTransaction }: UpcomingPageProps) {
                         type="button"
                         onClick={() => openEdit(item)}
                         aria-label={`Edit ${item.description}`}
-                        className="flex h-8 w-8 items-center justify-center rounded-lg text-[#5C6660] hover:bg-[#EFECE4] hover:text-[#161A18] dark:text-[#9DA6A1] dark:hover:bg-[#292F2C]"
+                        className="flex h-8 w-8 items-center justify-center rounded-lg text-kk-muted hover:bg-kk-surface-2 hover:text-kk-ink"
                       >
                         <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
@@ -469,7 +469,7 @@ export function UpcomingPage({ onEditTransaction }: UpcomingPageProps) {
                       type="button"
                       onClick={() => setDeleting(item)}
                       aria-label={`Delete ${item.description}`}
-                      className="flex h-8 w-8 items-center justify-center rounded-lg text-[#5C6660] hover:bg-[#FCEAEA] hover:text-[#B91C1C] dark:text-[#9DA6A1] dark:hover:bg-[#3A1E1E] dark:hover:text-[#F87171]"
+                      className="flex h-8 w-8 items-center justify-center rounded-lg text-kk-muted hover:bg-kk-danger-soft hover:text-kk-danger "
                     >
                       <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>

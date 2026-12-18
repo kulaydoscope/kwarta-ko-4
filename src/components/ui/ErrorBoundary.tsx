@@ -5,7 +5,11 @@ import {
   isFirestoreQuotaError,
   parseFirestoreErrorInfo,
 } from '../../lib/firebase.ts';
-import { clearSavedWorkspaceName, getSavedWorkspaceName } from '../../shared/workspace.ts';
+import {
+  getActiveWorkspaceId,
+  getLocalWorkspaces,
+  setActiveWorkspaceId,
+} from '../../shared/workspace.ts';
 import { Button } from './Primitives.tsx';
 
 interface ErrorBoundaryState {
@@ -41,7 +45,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
         hasError: true,
         title: 'Access blocked by security rules',
         description:
-          'Cloud Firestore rejected this request. Try reloading KwartaKo or switching your sync name.',
+          'Cloud Firestore rejected this request. Try reloading KwartaKo or switching workspaces.',
         isQuota: false,
       };
     }
@@ -49,7 +53,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
     return {
       hasError: true,
       title: 'Something went wrong',
-      description: 'Your saved records remain safe in Cloud Firestore. Reload KwartaKo to continue.',
+      description: 'Your saved records remain intact. Reload KwartaKo to continue.',
       isQuota: false,
     };
   }
@@ -61,23 +65,23 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   render() {
     if (this.state.hasError) {
       const upgradeUrl = `https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/firestore/databases/${FIRESTORE_DATABASE_ID}/data?openUpgradeDialog=true`;
-      const hasSavedName = Boolean(getSavedWorkspaceName());
+      const hasWorkspace = Boolean(getActiveWorkspaceId()) || getLocalWorkspaces().length > 0;
 
       return (
-        <div className="flex min-h-screen items-center justify-center bg-[#F6F4EE] p-6 text-[#161A18] dark:bg-[#161918] dark:text-[#F2F0EA]">
-          <div className="w-full max-w-md rounded-2xl border border-[#E4E0D5] bg-white p-7 text-center dark:border-[#2B312E] dark:bg-[#1D211F]">
-            <h1 className="text-xl font-semibold tracking-tight">{this.state.title}</h1>
-            <p className="mt-2 text-sm leading-relaxed text-[#5C6660] dark:text-[#9DA6A1]">
+        <div className="flex min-h-screen items-center justify-center bg-kk-bg p-6 text-kk-ink">
+          <div className="w-full max-w-md rounded-[24px] border border-kk-border bg-kk-surface p-7 text-center kk-shadow-md">
+            <h1 className="font-display text-xl font-medium tracking-tight">{this.state.title}</h1>
+            <p className="mt-2 text-sm leading-relaxed text-kk-muted">
               {this.state.description}
             </p>
             {this.state.isQuota && (
-              <p className="mt-3 text-xs leading-relaxed text-[#6B7570] dark:text-[#8B948F]">
-                Project owners can review Spark/Enterprise limits or upgrade in the{' '}
+              <p className="mt-3 text-xs leading-relaxed text-kk-muted">
+                Project owners can review limits or upgrade in the{' '}
                 <a
                   href={upgradeUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="font-medium text-[#0F6A4B] underline dark:text-[#3ECF9B]"
+                  className="font-medium text-kk-accent-ink underline"
                 >
                   Firebase Console
                 </a>
@@ -86,15 +90,16 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
             )}
             <div className="mt-6 flex flex-wrap justify-center gap-2.5">
               <Button onClick={() => window.location.reload()}>Reload KwartaKo</Button>
-              {hasSavedName && (
+              {hasWorkspace && (
                 <Button
                   variant="secondary"
                   onClick={() => {
-                    clearSavedWorkspaceName();
-                    window.location.href = '/auth';
+                    // Detach active workspace only; never delete the local workspace registry or cloud data.
+                    setActiveWorkspaceId(null);
+                    window.location.href = '/welcome';
                   }}
                 >
-                  Switch name
+                  Switch workspace
                 </Button>
               )}
             </div>

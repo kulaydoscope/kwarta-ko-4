@@ -227,7 +227,7 @@ export function TransactionModal({
 
         {!lockKind && !isEditing && (
           <div className="flex items-center justify-between">
-            <span className="text-[13px] font-medium text-[#2E3632] dark:text-[#D5DBD7]">Entry type</span>
+            <span className="text-[13px] font-medium text-kk-ink-2">Entry type</span>
             <SegmentedControl<TransactionKind>
               ariaLabel="Transaction type"
               value={kind}
@@ -334,10 +334,10 @@ export function TransactionModal({
         </div>
 
         {kind === 'expense' && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#FAF9F5] px-3.5 py-2.5 dark:bg-[#171B19]">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-kk-bg px-3.5 py-2.5">
             <div>
-              <p className="text-[13px] font-medium text-[#2E3632] dark:text-[#D5DBD7]">Payment status</p>
-              <p className="text-xs text-[#6B7570] dark:text-[#8B948F]">
+              <p className="text-[13px] font-medium text-kk-ink-2">Payment status</p>
+              <p className="text-xs text-kk-muted">
                 {paymentStatus === 'paid'
                   ? 'Deducts from the selected account right away.'
                   : 'Counted in unpaid obligations until you mark it paid.'}
@@ -428,7 +428,7 @@ export function TransactionDetailModal({
               onDelete(transaction);
             }}
           >
-            <Trash2 className="h-4 w-4 text-[#B91C1C] dark:text-[#F87171]" aria-hidden="true" />
+            <Trash2 className="h-4 w-4 text-kk-danger" aria-hidden="true" />
             Delete
           </Button>
           <Button
@@ -446,14 +446,14 @@ export function TransactionDetailModal({
       }
     >
       <div className="space-y-4">
-        <div className="rounded-xl bg-[#FAF9F5] px-4 py-4 dark:bg-[#171B19]">
-          <p className="text-xs text-[#6B7570] dark:text-[#8B948F]">Amount</p>
+        <div className="rounded-xl bg-kk-bg px-4 py-4">
+          <p className="text-xs text-kk-muted">Amount</p>
           <p
             className={`mt-1 text-3xl font-semibold tracking-tight tabular-nums ${
-              isIncome
-                ? 'text-[#0F6A4B] dark:text-[#3ECF9B]'
-                : 'text-[#161A18] dark:text-[#F2F0EA]'
-            }`}
+ isIncome
+ ? 'text-kk-positive'
+ : 'text-kk-ink'
+ }`}
           >
             {isIncome ? '+' : '-'}
             {formatCurrency(transaction.amountCentavos, currency)}
@@ -463,24 +463,24 @@ export function TransactionDetailModal({
               {transaction.paymentStatus === 'paid' ? 'Paid' : 'Unpaid obligation'}
             </StatusText>
             {transaction.upcomingExpenseId && (
-              <span className="ml-2 text-xs text-[#6B7570] dark:text-[#8B948F]">
+              <span className="ml-2 text-xs text-kk-muted">
                 · Posted from upcoming expense
               </span>
             )}
           </div>
         </div>
 
-        <dl className="divide-y divide-[#ECE8DE] text-sm dark:divide-[#29302C]">
+        <dl className="divide-y divide-kk-divider text-sm">
           <div className="flex items-center justify-between gap-4 py-2.5">
-            <dt className="text-[#6B7570] dark:text-[#8B948F]">Category</dt>
-            <dd className="flex items-center gap-2 font-medium text-[#161A18] dark:text-[#F2F0EA]">
-              <CategoryIcon name={category?.icon} className="h-4 w-4 text-[#5C6660] dark:text-[#9DA6A1]" />
+            <dt className="text-kk-muted">Category</dt>
+            <dd className="flex items-center gap-2 font-medium text-kk-ink">
+              <CategoryIcon name={category?.icon} className="h-4 w-4 text-kk-muted" />
               {category?.name ?? 'Uncategorized'}
             </dd>
           </div>
           <div className="flex items-center justify-between gap-4 py-2.5">
-            <dt className="text-[#6B7570] dark:text-[#8B948F]">{isIncome ? 'Account credited' : 'Account debited'}</dt>
-            <dd className="flex items-center gap-2 font-medium text-[#161A18] dark:text-[#F2F0EA]">
+            <dt className="text-kk-muted">{isIncome ? 'Account credited' : 'Account debited'}</dt>
+            <dd className="flex items-center gap-2 font-medium text-kk-ink">
               {account ? (
                 <>
                   <InstitutionMonogram institution={account.institution} name={account.name} color={account.color} size="sm" />
@@ -492,22 +492,22 @@ export function TransactionDetailModal({
             </dd>
           </div>
           <div className="flex items-center justify-between gap-4 py-2.5">
-            <dt className="text-[#6B7570] dark:text-[#8B948F]">Date</dt>
-            <dd className="font-medium tabular-nums text-[#161A18] dark:text-[#F2F0EA]">
+            <dt className="text-kk-muted">Date</dt>
+            <dd className="font-medium tabular-nums text-kk-ink">
               {formatDisplayDate(transaction.transactionDate, dateFmt)}
             </dd>
           </div>
           {transaction.notes && (
             <div className="py-2.5">
-              <dt className="text-[#6B7570] dark:text-[#8B948F]">Notes</dt>
-              <dd className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-[#161A18] dark:text-[#F2F0EA]">
+              <dt className="text-kk-muted">Notes</dt>
+              <dd className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-kk-ink">
                 {transaction.notes}
               </dd>
             </div>
           )}
           {transaction.attachment && (
             <div className="flex items-center justify-between gap-4 py-2.5">
-              <dt className="text-[#6B7570] dark:text-[#8B948F]">Attachment</dt>
+              <dt className="text-kk-muted">Attachment</dt>
               <dd>
                 <Button variant="secondary" size="sm" onClick={() => onPreviewAttachment(transaction.attachment!)}>
                   View {transaction.attachment.fileName}

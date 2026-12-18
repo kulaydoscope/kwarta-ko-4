@@ -244,22 +244,22 @@ export function DeliveriesPage({ onPreviewAttachment }: { onPreviewAttachment: (
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <Surface padding="sm">
-          <p className="text-xs text-[#6B7570] dark:text-[#8B948F]">Preparing / shipped</p>
-          <p className="mt-1 text-xl font-semibold tabular-nums text-[#161A18] dark:text-[#F2F0EA]">{inTransitCount}</p>
+          <p className="text-xs text-kk-muted">Preparing / shipped</p>
+          <p className="mt-1 text-xl font-semibold tabular-nums text-kk-ink">{inTransitCount}</p>
         </Surface>
         <Surface padding="sm">
-          <p className="text-xs text-[#6B7570] dark:text-[#8B948F]">Out for delivery</p>
-          <p className="mt-1 text-xl font-semibold tabular-nums text-[#A15007] dark:text-[#FBBF24]">
+          <p className="text-xs text-kk-muted">Out for delivery</p>
+          <p className="mt-1 text-xl font-semibold tabular-nums text-kk-warning">
             {counts.out_for_delivery}
           </p>
         </Surface>
         <Surface padding="sm">
-          <p className="text-xs text-[#6B7570] dark:text-[#8B948F]">Delivered</p>
-          <p className="mt-1 text-xl font-semibold tabular-nums text-[#0F6A4B] dark:text-[#3ECF9B]">{counts.delivered}</p>
+          <p className="text-xs text-kk-muted">Delivered</p>
+          <p className="mt-1 text-xl font-semibold tabular-nums text-kk-positive">{counts.delivered}</p>
         </Surface>
         <Surface padding="sm">
-          <p className="text-xs text-[#6B7570] dark:text-[#8B948F]">Active order value</p>
-          <p className="mt-1 text-xl font-semibold tabular-nums text-[#161A18] dark:text-[#F2F0EA]">
+          <p className="text-xs text-kk-muted">Active order value</p>
+          <p className="mt-1 text-xl font-semibold tabular-nums text-kk-ink">
             {formatCurrency(activeValue, currency)}
           </p>
         </Surface>
@@ -268,7 +268,7 @@ export function DeliveriesPage({ onPreviewAttachment }: { onPreviewAttachment: (
       <Surface padding="sm">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#7B8580]" aria-hidden="true" />
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-kk-muted" aria-hidden="true" />
             <Input
               type="search"
               aria-label="Search deliveries"
@@ -325,7 +325,7 @@ export function DeliveriesPage({ onPreviewAttachment }: { onPreviewAttachment: (
             }
           />
         ) : (
-          <ul className="divide-y divide-[#ECE8DE] dark:divide-[#29302C]">
+          <ul className="divide-y divide-kk-divider">
             {filtered.map((d) => {
               const meta = DELIVERY_STATUS_META[d.status];
               return (
@@ -337,27 +337,27 @@ export function DeliveriesPage({ onPreviewAttachment }: { onPreviewAttachment: (
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                       <span
                         className={`text-xs font-semibold ${
-                          d.platform === 'Shopee'
-                            ? 'text-[#C2410C] dark:text-[#FB923C]'
-                            : 'text-[#161A18] dark:text-[#E5E7EB]'
-                        }`}
+ d.platform === 'Shopee'
+ ? 'text-[#C2410C] dark:text-[#FB923C]'
+ : 'text-kk-ink '
+ }`}
                       >
                         {d.platform}
                       </span>
-                      <span className="text-[#C7C1B4] dark:text-[#3A423E]" aria-hidden="true">·</span>
-                      <p className="text-sm font-semibold text-[#161A18] dark:text-[#F2F0EA]">{d.productName}</p>
+                      <span className="text-kk-muted-2 " aria-hidden="true">·</span>
+                      <p className="text-sm font-semibold text-kk-ink">{d.productName}</p>
                       {d.attachment && (
                         <button
                           type="button"
                           onClick={() => onPreviewAttachment(d.attachment!)}
-                          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-[#0F6A4B] hover:bg-[#EAF5F0] dark:text-[#3ECF9B] dark:hover:bg-[#183329]"
+                          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-kk-positive hover:bg-kk-accent-soft "
                         >
                           <ImageIcon className="h-3 w-3" aria-hidden="true" />
                           Photo
                         </button>
                       )}
                     </div>
-                    <p className="text-xs text-[#6B7570] dark:text-[#8B948F] tabular-nums">
+                    <p className="text-xs text-kk-muted tabular-nums">
                       Ordered {formatDisplayDate(d.orderDate, dateFmt)}
                       {d.orderRef ? ` · Ref ${d.orderRef}` : ''}
                       {d.expectedArrivalDate ? ` · ETA ${formatDisplayDate(d.expectedArrivalDate, dateFmt)}` : ''}
@@ -365,11 +365,11 @@ export function DeliveriesPage({ onPreviewAttachment }: { onPreviewAttachment: (
                       {' · '}
                       <StatusText tone={mapDeliveryTone(meta.tone)}>{meta.label}</StatusText>
                     </p>
-                    {d.notes && <p className="text-xs text-[#7B8580] dark:text-[#86908B]">{d.notes}</p>}
+                    {d.notes && <p className="text-xs text-kk-muted ">{d.notes}</p>}
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 lg:justify-end">
-                    <p className="mr-1 text-sm font-semibold tabular-nums text-[#161A18] dark:text-[#F2F0EA]">
+                    <p className="mr-1 text-sm font-semibold tabular-nums text-kk-ink">
                       {formatCurrency(d.amountCentavos, currency)}
                     </p>
                     <Select
@@ -392,7 +392,7 @@ export function DeliveriesPage({ onPreviewAttachment }: { onPreviewAttachment: (
                         loading={updatingId === d.id}
                         onClick={() => void handleQuickStatus(d, 'delivered')}
                       >
-                        <Check className="h-3.5 w-3.5 text-[#0F6A4B] dark:text-[#3ECF9B]" aria-hidden="true" />
+                        <Check className="h-3.5 w-3.5 text-kk-positive" aria-hidden="true" />
                         Mark received
                       </Button>
                     )}
@@ -400,7 +400,7 @@ export function DeliveriesPage({ onPreviewAttachment }: { onPreviewAttachment: (
                       type="button"
                       onClick={() => openEdit(d)}
                       aria-label={`Edit ${d.productName}`}
-                      className="flex h-8 w-8 items-center justify-center rounded-lg text-[#5C6660] hover:bg-[#EFECE4] hover:text-[#161A18] dark:text-[#9DA6A1] dark:hover:bg-[#292F2C]"
+                      className="flex h-8 w-8 items-center justify-center rounded-lg text-kk-muted hover:bg-kk-surface-2 hover:text-kk-ink"
                     >
                       <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
@@ -408,7 +408,7 @@ export function DeliveriesPage({ onPreviewAttachment }: { onPreviewAttachment: (
                       type="button"
                       onClick={() => setDeleting(d)}
                       aria-label={`Delete ${d.productName}`}
-                      className="flex h-8 w-8 items-center justify-center rounded-lg text-[#5C6660] hover:bg-[#FCEAEA] hover:text-[#B91C1C] dark:text-[#9DA6A1] dark:hover:bg-[#3A1E1E] dark:hover:text-[#F87171]"
+                      className="flex h-8 w-8 items-center justify-center rounded-lg text-kk-muted hover:bg-kk-danger-soft hover:text-kk-danger "
                     >
                       <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>

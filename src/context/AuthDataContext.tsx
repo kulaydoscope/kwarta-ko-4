@@ -4,6 +4,7 @@ import { ApiError, clearAttachmentMetaCache } from '../lib/api.ts';
 import {
   db,
   handleFirestoreError,
+  indexedDbCacheEnabled,
   isFirestoreOfflineError,
   isFirestoreQuotaError,
   OperationType,
@@ -15,6 +16,7 @@ import {
   createBudgetDoc,
   createCategoryDoc,
   createDeliveryDoc,
+  createIsolatedWorkspace,
   createLoanDoc,
   createRepaymentDoc,
   createTransactionDoc,
@@ -31,6 +33,8 @@ import {
   deleteUpcomingDoc,
   ensureNamedWorkspace,
   fetchAllWorkspaceData,
+  importWorkspaceBackupDoc,
+  loadExistingWorkspace,
   mapAccount,
   mapBudget,
   mapCategory,
@@ -42,6 +46,7 @@ import {
   mapUpcoming,
   mapUserProfile,
   markUpcomingPaidDoc,
+  resetWorkspaceDoc,
   scopedCollectionQuery,
   sortAccounts,
   sortBudgets,
@@ -63,24 +68,41 @@ import {
   updateUpcomingDoc,
   updateUserProfile,
 } from '../lib/firestore-store.ts';
+import { readRegistryIdb, writeRegistryIdb } from '../lib/workspace-registry-idb.ts';
 import { useOnlineStatus } from '../hooks/usePWAInstall.ts';
+import type { ParsedBackup } from '../shared/backup.ts';
 import {
   clearSavedWorkspaceName,
+  deriveWorkspaceId,
+  generateWorkspaceId,
+  getActiveWorkspaceId,
+  getLocalWorkspaces,
   getSavedWorkspaceName,
-  saveWorkspaceName,
+  isValidWorkspaceId,
+  mergeLocalWorkspaces,
+  normalizeAvatarStyle,
+  parseRecoveryKey,
+  removeLocalWorkspace,
+  saveLocalWorkspaces,
+  setActiveWorkspaceId,
+  upsertLocalWorkspace,
   validateWorkspaceName,
+  type LocalWorkspaceEntry,
 } from '../shared/workspace.ts';
 import { useToast } from './ToastContext.tsx';
 import type {
   Account,
+  AvatarStyle,
   BootstrapData,
   Budget,
   Category,
   CurrencyCode,
   DateFormatPattern,
   Delivery,
+  ImportBackupSummary,
   Loan,
   LoanRepayment,
+  ResolvedTheme,
   SyncStatus,
   ThemePreference,
   Transaction,
@@ -89,23 +111,42 @@ import type {
   UserProfile,
 } from '../shared/types.ts';
 
-function applyThemeToDom(pref: ThemePreference) {
-  const root = document.documentElement;
-  const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-  const isDark = pref === 'dark' || (pref === 'system' && prefersDark);
-  root.classList.toggle('dark', isDark);
+function resolveThemeValue(pref: ThemePreference): ResolvedTheme {
+  if (pref === 'light' || pref === 'dark' || pref === 'blue-dark') return pref;
+  if (typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+    return 'dark';
+  }
+  return 'light';
+}
+
+function applyThemeToDom(pref: ThemePreference): ResolvedTheme {
+  const resolved = resolveThemeValue(pref);
+  if (typeof document !== 'undefined') {
+    const root = document.documentElement;
+    // Toggle .dark and .blue-dark exclusively so there is zero CSS specificity ambiguity.
+    root.classList.toggle('dark', resolved === 'dark');
+    root.classList.toggle('blue-dark', resolved === 'blue-dark');
+    const meta = document.getElementById('kk-theme-color');
+    if (meta) {
+      meta.setAttribute(
+        'content',
+        resolved === 'blue-dark' ? '#070E1B' : resolved === 'dark' ? '#0B0C0E' : '#F5F5F7',
+      );
+    }
+  }
   try {
     // UI appearance preference only — never stores auth tokens or financial data.
     localStorage.setItem('kwartako_theme', pref);
   } catch {
     // Ignore restricted storage.
   }
+  return resolved;
 }
 
 function getInitialTheme(): ThemePreference {
   try {
     const saved = localStorage.getItem('kwartako_theme');
-    if (saved === 'light' || saved === 'dark' || saved === 'system') return saved;
+    if (saved === 'light' || saved === 'dark' || saved === 'blue-dark' || saved === 'system') return saved;
   } catch {
     // Ignore restricted storage.
   }
@@ -127,14 +168,16 @@ function toUserFacingError(err: unknown): Error {
   if (inner.toLowerCase().includes('permission') || inner.toLowerCase().includes('insufficient')) {
     return new ApiError(
       403,
-      'Permission denied by Firestore security rules. Refresh or try switching your sync name.',
+      'Permission denied by Firestore security rules. Refresh or switch workspaces.',
       'PERMISSION_DENIED',
     );
   }
-  if (isFirestoreOfflineError(inner) || !navigator.onLine) {
+  if (isFirestoreOfflineError(inner) || (typeof navigator !== 'undefined' && !navigator.onLine)) {
     return new ApiError(
       0,
-      'You appear to be offline. Check your connection and try again.',
+      indexedDbCacheEnabled
+        ? 'You are offline. Reconnect to finish syncing with the cloud.'
+        : 'You appear to be offline. Check your connection and try again.',
       'NETWORK_ERROR',
       undefined,
       true,
@@ -151,23 +194,32 @@ interface AuthDataContextValue {
   syncStatus: SyncStatus;
   syncError: string | null;
   lastSyncedAt: string | null;
+  hasPendingWrites: boolean;
   isOnline: boolean;
   theme: ThemePreference;
+  resolvedTheme: ResolvedTheme;
   resolvedDark: boolean;
   setThemePreference: (pref: ThemePreference) => Promise<void>;
 
-  // Workspace actions (name-keyed, no sign-in required)
-  openByName: (rawName: string) => Promise<void>;
+  // Isolated multi-user workspace actions (no sign-in required)
+  localWorkspaces: LocalWorkspaceEntry[];
+  createNewWorkspace: (rawName: string, avatarStyle?: AvatarStyle) => Promise<void>;
+  selectLocalWorkspace: (workspaceId: string) => Promise<void>;
+  restoreWorkspaceByKey: (input: string, mode: 'key' | 'legacy-name') => Promise<void>;
+  removeLocalWorkspaceFromDevice: (workspaceId: string) => void;
   switchWorkspace: () => void;
   updateProfile: (input: {
     displayName?: string;
+    avatarStyle?: AvatarStyle;
     currencyCode?: CurrencyCode;
     dateFormat?: DateFormatPattern;
     theme?: ThemePreference;
   }) => Promise<void>;
 
-  // Sync
+  // Sync, backup & reset
   refreshAll: (opts?: { silent?: boolean }) => Promise<void>;
+  importBackup: (parsed: ParsedBackup) => Promise<ImportBackupSummary>;
+  resetWorkspace: () => Promise<void>;
 
   // Entities — backed by Firebase Cloud Firestore with real-time cross-device sync
   createAccount: (input: Omit<Account, 'id' | 'isArchived' | 'version' | 'createdAt' | 'updatedAt'>, key?: string) => Promise<Account>;
@@ -284,24 +336,29 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
   const [authReady, setAuthReady] = useState(false);
   const [workspaceUid, setWorkspaceUid] = useState<string | null>(null);
   const [workspaceName, setWorkspaceName] = useState<string>('');
+  const [localWorkspaces, setLocalWorkspaces] = useState<LocalWorkspaceEntry[]>(() => getLocalWorkspaces());
   const [user, setUser] = useState<UserProfile | null>(null);
   const [data, setData] = useState<BootstrapData | null>(null);
   const [loadingData, setLoadingData] = useState(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
   const [syncError, setSyncError] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [hasPendingWrites, setHasPendingWrites] = useState(false);
   const [fatalError, setFatalError] = useState<Error | null>(null);
   const [theme, setTheme] = useState<ThemePreference>(getInitialTheme);
-  const [resolvedDark, setResolvedDark] = useState(() =>
-    typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : false,
-  );
+  const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>(() => {
+    if (typeof document === 'undefined') return 'light';
+    if (document.documentElement.classList.contains('blue-dark')) return 'blue-dark';
+    if (document.documentElement.classList.contains('dark')) return 'dark';
+    return 'light';
+  });
 
   const dataRef = useRef<BootstrapData | null>(null);
   const userRef = useRef<UserProfile | null>(null);
   const activeUidRef = useRef<string | null>(null);
   const activeNameRef = useRef<string | null>(null);
-  const initPromiseRef = useRef<{ uid: string; promise: Promise<UserProfile> } | null>(null);
   const appliedThemeForUidRef = useRef<string | null>(null);
+  const themeSeqRef = useRef(0);
 
   dataRef.current = data;
   userRef.current = user;
@@ -310,13 +367,14 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
     throw fatalError;
   }
 
+  const resolvedDark = resolvedTheme === 'dark' || resolvedTheme === 'blue-dark';
+
   // Sync theme to DOM and listen to OS theme changes when set to 'system'
   useEffect(() => {
-    applyThemeToDom(theme);
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const updateResolved = () => {
-      applyThemeToDom(theme);
-      setResolvedDark(document.documentElement.classList.contains('dark'));
+      const next = applyThemeToDom(theme);
+      setResolvedTheme(next);
     };
     updateResolved();
     mq.addEventListener('change', updateResolved);
@@ -325,13 +383,43 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!user) return;
-    setSyncStatus(isOnline ? (data ? 'synced' : 'syncing') : 'offline');
-  }, [data, isOnline, user]);
+    if (!isOnline) {
+      setSyncStatus('offline');
+    } else if (hasPendingWrites) {
+      setSyncStatus('syncing');
+    } else if (data) {
+      setSyncStatus('synced');
+    } else {
+      setSyncStatus('syncing');
+    }
+  }, [data, hasPendingWrites, isOnline, user]);
+
+  const persistRegistry = useCallback((entries: LocalWorkspaceEntry[], activeId: string | null) => {
+    saveLocalWorkspaces(entries);
+    setActiveWorkspaceId(activeId);
+    setLocalWorkspaces(entries);
+    void writeRegistryIdb(entries, activeId);
+  }, []);
+
+  const recordWorkspaceOpen = useCallback(
+    (profile: UserProfile, makeActive: boolean) => {
+      const entry: LocalWorkspaceEntry = {
+        workspaceId: profile.id,
+        displayName: profile.displayName,
+        avatarStyle: normalizeAvatarStyle(profile.avatarStyle),
+        lastOpenedAt: new Date().toISOString(),
+      };
+      const next = upsertLocalWorkspace(entry);
+      if (makeActive) setActiveWorkspaceId(profile.id);
+      setLocalWorkspaces(next);
+      void writeRegistryIdb(next, makeActive ? profile.id : getActiveWorkspaceId());
+    },
+    [],
+  );
 
   const clearSessionState = useCallback(() => {
     activeUidRef.current = null;
     activeNameRef.current = null;
-    initPromiseRef.current = null;
     appliedThemeForUidRef.current = null;
     dataRef.current = null;
     userRef.current = null;
@@ -345,71 +433,110 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
     setSyncStatus('idle');
     setSyncError(null);
     setLastSyncedAt(null);
+    setHasPendingWrites(false);
     setFatalError(null);
   }, []);
 
-  const ensureWorkspaceOnce = useCallback((uid: string, rawName: string): Promise<UserProfile> => {
-    if (initPromiseRef.current && initPromiseRef.current.uid === uid) {
-      return initPromiseRef.current.promise;
-    }
-    const promise = ensureNamedWorkspace(rawName).catch((err) => {
-      if (initPromiseRef.current?.uid === uid) {
-        initPromiseRef.current = null;
+  const activateProfile = useCallback(
+    (profile: UserProfile, fallbackName?: string) => {
+      const uid = profile.id;
+      const resolvedName = profile.workspaceName || fallbackName || profile.displayName;
+      activeUidRef.current = uid;
+      activeNameRef.current = resolvedName;
+      setActiveWorkspaceContext(uid);
+      setUser(profile);
+      if (appliedThemeForUidRef.current !== uid) {
+        appliedThemeForUidRef.current = uid;
+        setTheme(profile.theme);
       }
-      throw err;
-    });
-    initPromiseRef.current = { uid, promise };
-    return promise;
-  }, []);
+      setWorkspaceName(resolvedName);
+      setWorkspaceUid(uid);
+      recordWorkspaceOpen(profile, true);
+    },
+    [recordWorkspaceOpen],
+  );
 
-  // Restore the last entered sync name on mount (name string only; all records live in Cloud Firestore).
+  // Boot: hydrate registry from localStorage + IndexedDB, migrate legacy single-name key, and open active workspace.
   useEffect(() => {
     let mounted = true;
-    const savedName = getSavedWorkspaceName();
 
-    if (!savedName) {
-      clearSessionState();
-      setAuthReady(true);
-      return () => {
-        mounted = false;
-      };
-    }
+    async function boot() {
+      const lsWorkspaces = getLocalWorkspaces();
+      const lsActiveId = getActiveWorkspaceId();
+      const idbSnap = await readRegistryIdb().catch(() => null);
+      if (!mounted) return;
 
-    const checked = validateWorkspaceName(savedName);
-    if (!checked.ok) {
-      clearSavedWorkspaceName();
-      clearSessionState();
-      setAuthReady(true);
-      return () => {
-        mounted = false;
-      };
-    }
+      let merged = mergeLocalWorkspaces(lsWorkspaces, idbSnap?.workspaces ?? []);
+      let activeId = lsActiveId ?? idbSnap?.activeWorkspaceId ?? null;
+      let migratedLegacyName: string | null = null;
 
-    const uid = checked.workspaceId;
-    const name = checked.workspaceName;
-    activeUidRef.current = uid;
-    activeNameRef.current = name;
-    setActiveWorkspaceContext(uid);
-    setLoadingData(true);
-    setSyncStatus(navigator.onLine ? 'syncing' : 'offline');
-    setSyncError(null);
-
-    void ensureWorkspaceOnce(uid, name)
-      .then((profile) => {
-        if (!mounted || activeUidRef.current !== uid) return;
-        const resolvedName = profile.workspaceName || name;
-        activeNameRef.current = resolvedName;
-        saveWorkspaceName(resolvedName);
-        setUser(profile);
-        if (appliedThemeForUidRef.current !== uid) {
-          appliedThemeForUidRef.current = uid;
-          setTheme(profile.theme);
+      // Seamless first-boot migration for prior-turn single-name workspaces (never discards existing records).
+      const legacyName = getSavedWorkspaceName();
+      if (legacyName) {
+        const checked = validateWorkspaceName(legacyName);
+        if (checked.ok) {
+          const legacyId = deriveWorkspaceId(checked.workspaceName);
+          const alreadyListed = merged.some((w) => w.workspaceId === legacyId);
+          if (!alreadyListed) {
+            merged = mergeLocalWorkspaces(
+              [
+                {
+                  workspaceId: legacyId,
+                  displayName: checked.workspaceName,
+                  avatarStyle: 'obsidian',
+                  lastOpenedAt: new Date().toISOString(),
+                },
+              ],
+              merged,
+            );
+          }
+          if (!activeId) {
+            activeId = legacyId;
+            migratedLegacyName = checked.workspaceName;
+          }
         }
-        setWorkspaceName(resolvedName);
-        setWorkspaceUid(uid);
-      })
-      .catch((err) => {
-        if (!mounted || activeUidRef.current !== uid) return;
+        persistRegistry(merged, activeId);
+        clearSavedWorkspaceName();
+      } else if (idbSnap && (merged.length !== lsWorkspaces.length || activeId !== lsActiveId)) {
+        persistRegistry(merged, activeId);
+      } else {
+        setLocalWorkspaces(merged);
+      }
+
+      if (!activeId || !isValidWorkspaceId(activeId)) {
+        clearSessionState();
+        setAuthReady(true);
+        return;
+      }
+
+      const knownEntry = merged.find((w) => w.workspaceId === activeId);
+      const fallbackName = knownEntry?.displayName || migratedLegacyName || 'KwartaKo User';
+
+      activeUidRef.current = activeId;
+      activeNameRef.current = fallbackName;
+      setActiveWorkspaceContext(activeId);
+      setLoadingData(true);
+      setSyncStatus(navigator.onLine ? 'syncing' : 'offline');
+      setSyncError(null);
+
+      try {
+        const profile = migratedLegacyName
+          ? await ensureNamedWorkspace(migratedLegacyName)
+          : await loadExistingWorkspace(activeId, fallbackName);
+        if (!mounted || activeUidRef.current !== activeId) return;
+        activateProfile(profile, fallbackName);
+      } catch (err) {
+        if (!mounted || activeUidRef.current !== activeId) return;
+        if (err instanceof ApiError && err.code === 'NOT_FOUND') {
+          // Workspace no longer exists on server; return to /welcome so user can pick another or create fresh.
+          persistRegistry(
+            merged.filter((w) => w.workspaceId !== activeId),
+            null,
+          );
+          clearSessionState();
+          setAuthReady(true);
+          return;
+        }
         const raw = err instanceof Error ? err.message : String(err);
         const info = parseFirestoreErrorInfo(raw);
         if (info && (isFirestoreQuotaError(info.error) || info.error.toLowerCase().includes('permission'))) {
@@ -418,12 +545,12 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
         }
         const friendly = toUserFacingError(err);
         const now = new Date().toISOString();
-        // Keep the saved name and show a retryable workspace shell when temporarily offline.
         setUser({
-          id: uid,
+          id: activeId,
           email: '',
-          workspaceName: name,
-          displayName: name,
+          workspaceName: fallbackName,
+          displayName: fallbackName,
+          avatarStyle: knownEntry?.avatarStyle ?? 'obsidian',
           photoUrl: null,
           authProvider: 'name',
           currencyCode: 'PHP',
@@ -433,23 +560,23 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
           createdAt: now,
           updatedAt: now,
         });
-        setWorkspaceName(name);
+        setWorkspaceName(fallbackName);
         setSyncStatus(navigator.onLine ? 'error' : 'offline');
         setSyncError(friendly.message);
         setLoadingData(false);
         pushToast('error', friendly.message);
-      })
-      .finally(() => {
+      } finally {
         if (mounted) setAuthReady(true);
-      });
+      }
+    }
 
+    void boot();
     return () => {
       mounted = false;
     };
-  }, [clearSessionState, ensureWorkspaceOnce, pushToast]);
+  }, [activateProfile, clearSessionState, persistRegistry, pushToast]);
 
-  // Real-time bounded Firestore onSnapshot listeners (strictly gated on workspace setup).
-  // Never writes to Firestore inside any snapshot callback.
+  // Real-time bounded Firestore onSnapshot listeners with metadata-change tracking for honest pending-write status.
   useEffect(() => {
     if (!authReady || !workspaceUid) return;
 
@@ -457,6 +584,7 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
     const name = workspaceName;
     let active = true;
     const ready = new Set<string>();
+    const pendingSlices = new Set<string>();
 
     const draft: BootstrapData = {
       user: userRef.current ?? {
@@ -464,6 +592,7 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
         email: '',
         workspaceName: name,
         displayName: name || 'KwartaKo User',
+        avatarStyle: 'obsidian',
         photoUrl: null,
         authProvider: 'name',
         currencyCode: 'PHP',
@@ -486,8 +615,15 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
       serverTime: new Date().toISOString(),
     };
 
-    const flush = (sliceKey: (typeof REQUIRED_SLICES)[number]) => {
+    const syncPendingFlag = (sliceKey: string, hasPending: boolean) => {
+      if (hasPending) pendingSlices.add(sliceKey);
+      else pendingSlices.delete(sliceKey);
+      setHasPendingWrites(pendingSlices.size > 0);
+    };
+
+    const flush = (sliceKey: (typeof REQUIRED_SLICES)[number], hasPending: boolean) => {
       if (!active) return;
+      syncPendingFlag(sliceKey, hasPending);
       ready.add(sliceKey);
       if (ready.size < REQUIRED_SLICES.length) return;
       const now = new Date().toISOString();
@@ -499,16 +635,21 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
       setUser(draft.user);
       setData(snapshot);
       setLoadingData(false);
-      setSyncStatus(navigator.onLine ? 'synced' : 'offline');
+      if (!navigator.onLine) {
+        setSyncStatus('offline');
+      } else if (pendingSlices.size > 0) {
+        setSyncStatus('syncing');
+      } else {
+        setSyncStatus('synced');
+        setLastSyncedAt(now);
+      }
       setSyncError(null);
-      setLastSyncedAt(now);
     };
 
     const onListenerError = (op: OperationType, path: string) => (error: unknown) => {
       if (!active) return;
       if (isFirestoreOfflineError(error) || !navigator.onLine) {
         setSyncStatus('offline');
-        setSyncError('You appear to be offline. Waiting to reconnect to Cloud Firestore.');
         setLoadingData(false);
         return;
       }
@@ -519,85 +660,106 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
       }
     };
 
+    const opts = { includeMetadataChanges: true };
+
     const unsubs = [
       onSnapshot(
         doc(db, 'workspaces', uid),
+        opts,
         (snap) => {
           if (!snap.exists()) return;
-          draft.user = mapUserProfile(uid, snap.data(), name);
-          flush('user');
+          const mapped = mapUserProfile(uid, snap.data(), name);
+          const prev = draft.user;
+          draft.user = mapped;
+          // Mirror renamed displayName / avatarStyle updates into the local workspace registry.
+          if (
+            ready.has('user') &&
+            (prev.displayName !== mapped.displayName || prev.avatarStyle !== mapped.avatarStyle)
+          ) {
+            recordWorkspaceOpen(mapped, true);
+          }
+          flush('user', snap.metadata.hasPendingWrites);
         },
         onListenerError(OperationType.GET, `workspaces/${uid}`),
       ),
       onSnapshot(
         scopedCollectionQuery(uid, 'accounts'),
+        opts,
         (snap) => {
           draft.accounts = sortAccounts(snap.docs.map((d) => mapAccount(d.id, d.data())));
-          flush('accounts');
+          flush('accounts', snap.metadata.hasPendingWrites);
         },
         onListenerError(OperationType.LIST, `workspaces/${uid}/accounts`),
       ),
       onSnapshot(
         scopedCollectionQuery(uid, 'categories'),
+        opts,
         (snap) => {
           draft.categories = sortCategories(snap.docs.map((d) => mapCategory(d.id, d.data())));
-          flush('categories');
+          flush('categories', snap.metadata.hasPendingWrites);
         },
         onListenerError(OperationType.LIST, `workspaces/${uid}/categories`),
       ),
       onSnapshot(
         scopedCollectionQuery(uid, 'transactions'),
+        opts,
         (snap) => {
           draft.transactions = sortTransactions(snap.docs.map((d) => mapTransaction(d.id, d.data())));
-          flush('transactions');
+          flush('transactions', snap.metadata.hasPendingWrites);
         },
         onListenerError(OperationType.LIST, `workspaces/${uid}/transactions`),
       ),
       onSnapshot(
         scopedCollectionQuery(uid, 'transfers'),
+        opts,
         (snap) => {
           draft.transfers = sortTransfers(snap.docs.map((d) => mapTransfer(d.id, d.data())));
-          flush('transfers');
+          flush('transfers', snap.metadata.hasPendingWrites);
         },
         onListenerError(OperationType.LIST, `workspaces/${uid}/transfers`),
       ),
       onSnapshot(
         scopedCollectionQuery(uid, 'upcomingExpenses'),
+        opts,
         (snap) => {
           draft.upcomingExpenses = sortUpcoming(snap.docs.map((d) => mapUpcoming(d.id, d.data())));
-          flush('upcomingExpenses');
+          flush('upcomingExpenses', snap.metadata.hasPendingWrites);
         },
         onListenerError(OperationType.LIST, `workspaces/${uid}/upcomingExpenses`),
       ),
       onSnapshot(
         scopedCollectionQuery(uid, 'budgets'),
+        opts,
         (snap) => {
           draft.budgets = sortBudgets(snap.docs.map((d) => mapBudget(d.id, d.data())));
-          flush('budgets');
+          flush('budgets', snap.metadata.hasPendingWrites);
         },
         onListenerError(OperationType.LIST, `workspaces/${uid}/budgets`),
       ),
       onSnapshot(
         scopedCollectionQuery(uid, 'loans'),
+        opts,
         (snap) => {
           draft.loans = sortLoans(snap.docs.map((d) => mapLoan(d.id, d.data())));
-          flush('loans');
+          flush('loans', snap.metadata.hasPendingWrites);
         },
         onListenerError(OperationType.LIST, `workspaces/${uid}/loans`),
       ),
       onSnapshot(
         scopedCollectionQuery(uid, 'loanRepayments'),
+        opts,
         (snap) => {
           draft.loanRepayments = sortLoanRepayments(snap.docs.map((d) => mapLoanRepayment(d.id, d.data())));
-          flush('loanRepayments');
+          flush('loanRepayments', snap.metadata.hasPendingWrites);
         },
         onListenerError(OperationType.LIST, `workspaces/${uid}/loanRepayments`),
       ),
       onSnapshot(
         scopedCollectionQuery(uid, 'deliveries'),
+        opts,
         (snap) => {
           draft.deliveries = sortDeliveries(snap.docs.map((d) => mapDelivery(d.id, d.data())));
-          flush('deliveries');
+          flush('deliveries', snap.metadata.hasPendingWrites);
         },
         onListenerError(OperationType.LIST, `workspaces/${uid}/deliveries`),
       ),
@@ -607,40 +769,31 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
       active = false;
       for (const unsub of unsubs) unsub();
     };
-  }, [authReady, workspaceName, workspaceUid]);
+  }, [authReady, recordWorkspaceOpen, workspaceName, workspaceUid]);
 
   const requireUid = (): string => {
     const uid = activeUidRef.current;
-    if (!uid) throw new ApiError(401, 'Enter your name to continue.', 'UNAUTHORIZED');
+    if (!uid) throw new ApiError(401, 'Open a workspace to continue.', 'UNAUTHORIZED');
     return uid;
   };
 
   const refreshAll = useCallback(
     async (opts?: { silent?: boolean }) => {
-      const currentName = activeNameRef.current ?? getSavedWorkspaceName();
-      if (!currentName) return;
-      const checked = validateWorkspaceName(currentName);
-      if (!checked.ok) return;
-      const uid = checked.workspaceId;
-      const name = checked.workspaceName;
+      const uid = activeUidRef.current ?? getActiveWorkspaceId();
+      if (!uid || !isValidWorkspaceId(uid)) return;
+      const fallbackName = activeNameRef.current || userRef.current?.displayName || 'KwartaKo User';
       activeUidRef.current = uid;
-      activeNameRef.current = name;
       setActiveWorkspaceContext(uid);
 
       if (!opts?.silent && !dataRef.current) setLoadingData(true);
       setSyncStatus(navigator.onLine ? 'syncing' : 'offline');
       setSyncError(null);
       try {
-        await ensureWorkspaceOnce(uid, name);
-        const snapshot = await fetchAllWorkspaceData(uid, name);
-        const resolvedName = snapshot.user.workspaceName || name;
-        activeNameRef.current = resolvedName;
-        saveWorkspaceName(resolvedName);
-        setUser(snapshot.user);
+        await loadExistingWorkspace(uid, fallbackName);
+        const snapshot = await fetchAllWorkspaceData(uid, fallbackName);
+        activateProfile(snapshot.user, fallbackName);
         setData(snapshot);
-        setWorkspaceName(resolvedName);
-        setWorkspaceUid(snapshot.user.id);
-        setSyncStatus('synced');
+        setSyncStatus(navigator.onLine ? 'synced' : 'offline');
         setLastSyncedAt(new Date().toISOString());
       } catch (err) {
         const friendly = toUserFacingError(err);
@@ -651,18 +804,18 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
         setLoadingData(false);
       }
     },
-    [ensureWorkspaceOnce, pushToast],
+    [activateProfile, pushToast],
   );
 
   const runMutation = useCallback(
     async <T,>(fn: (uid: string) => Promise<T>): Promise<T> => {
       const uid = requireUid();
-      setSyncStatus('syncing');
+      setSyncStatus(navigator.onLine ? 'syncing' : 'offline');
       try {
         const result = await fn(uid);
-        setSyncStatus('synced');
+        setSyncStatus(navigator.onLine ? 'synced' : 'offline');
         setSyncError(null);
-        setLastSyncedAt(new Date().toISOString());
+        if (navigator.onLine) setLastSyncedAt(new Date().toISOString());
         return result;
       } catch (err) {
         if (err instanceof ApiError && err.status === 409 && err.code === 'CONFLICT') {
@@ -685,14 +838,18 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
     [refreshAll],
   );
 
-  // --- Workspace actions ---
-  const openByName = useCallback(
-    async (rawName: string) => {
+  // --- Isolated Workspace Actions ---
+  const createNewWorkspace = useCallback(
+    async (rawName: string, avatarStyle: AvatarStyle = 'obsidian') => {
       const checked = validateWorkspaceName(rawName);
       if (!checked.ok) {
         throw new ApiError(400, checked.error, 'VALIDATION_ERROR');
       }
-      const { workspaceId: uid, workspaceName: formattedName } = checked;
+      // Always generate a unique cryptographically random 256-bit workspace ID so two people
+      // with the same display name never share or collide on a workspace.
+      const uid = generateWorkspaceId();
+      const formattedName = checked.workspaceName;
+      const safeAvatar = normalizeAvatarStyle(avatarStyle);
 
       if (activeUidRef.current && activeUidRef.current !== uid) {
         clearSessionState();
@@ -706,16 +863,10 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
       setSyncError(null);
 
       try {
-        const profile = await ensureWorkspaceOnce(uid, formattedName);
+        const profile = await createIsolatedWorkspace(uid, formattedName, safeAvatar);
         if (activeUidRef.current !== uid) return;
-        const resolvedName = profile.workspaceName || formattedName;
-        activeNameRef.current = resolvedName;
-        saveWorkspaceName(resolvedName);
-        setUser(profile);
         appliedThemeForUidRef.current = uid;
-        setTheme(profile.theme);
-        setWorkspaceName(resolvedName);
-        setWorkspaceUid(uid);
+        activateProfile(profile, formattedName);
       } catch (err) {
         if (activeUidRef.current === uid) {
           clearSessionState();
@@ -723,57 +874,177 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
         throw toUserFacingError(err);
       }
     },
-    [clearSessionState, ensureWorkspaceOnce],
+    [activateProfile, clearSessionState],
+  );
+
+  const selectLocalWorkspace = useCallback(
+    async (workspaceId: string) => {
+      if (!isValidWorkspaceId(workspaceId)) {
+        throw new ApiError(400, 'Invalid workspace identifier.', 'VALIDATION_ERROR');
+      }
+      const entry = getLocalWorkspaces().find((w) => w.workspaceId === workspaceId);
+      const fallbackName = entry?.displayName || 'KwartaKo User';
+
+      if (activeUidRef.current && activeUidRef.current !== workspaceId) {
+        clearSessionState();
+      }
+
+      activeUidRef.current = workspaceId;
+      activeNameRef.current = fallbackName;
+      setActiveWorkspaceContext(workspaceId);
+      setLoadingData(true);
+      setSyncStatus(navigator.onLine ? 'syncing' : 'offline');
+      setSyncError(null);
+
+      try {
+        const profile = await loadExistingWorkspace(workspaceId, fallbackName);
+        if (activeUidRef.current !== workspaceId) return;
+        appliedThemeForUidRef.current = null;
+        activateProfile(profile, fallbackName);
+      } catch (err) {
+        if (activeUidRef.current === workspaceId) {
+          clearSessionState();
+        }
+        throw toUserFacingError(err);
+      }
+    },
+    [activateProfile, clearSessionState],
+  );
+
+  const restoreWorkspaceByKey = useCallback(
+    async (input: string, mode: 'key' | 'legacy-name') => {
+      let uid: string;
+      let fallbackName = 'KwartaKo User';
+
+      if (mode === 'key') {
+        const parsed = parseRecoveryKey(input);
+        if (!parsed) {
+          throw new ApiError(
+            400,
+            'Enter a valid recovery key starting with KK- (or a ws_ workspace ID).',
+            'VALIDATION_ERROR',
+          );
+        }
+        uid = parsed;
+      } else {
+        const checked = validateWorkspaceName(input);
+        if (!checked.ok) {
+          throw new ApiError(400, checked.error, 'VALIDATION_ERROR');
+        }
+        uid = deriveWorkspaceId(checked.workspaceName);
+        fallbackName = checked.workspaceName;
+      }
+
+      if (activeUidRef.current && activeUidRef.current !== uid) {
+        clearSessionState();
+      }
+
+      activeUidRef.current = uid;
+      activeNameRef.current = fallbackName;
+      setActiveWorkspaceContext(uid);
+      setLoadingData(true);
+      setSyncStatus(navigator.onLine ? 'syncing' : 'offline');
+      setSyncError(null);
+
+      try {
+        const profile = await loadExistingWorkspace(uid, fallbackName);
+        if (activeUidRef.current !== uid) return;
+        appliedThemeForUidRef.current = null;
+        activateProfile(profile, fallbackName);
+      } catch (err) {
+        if (activeUidRef.current === uid) {
+          clearSessionState();
+        }
+        if (err instanceof ApiError && err.code === 'NOT_FOUND') {
+          throw new ApiError(
+            404,
+            mode === 'key'
+              ? 'No workspace found for that recovery key. Check the characters and try again.'
+              : 'No earlier workspace found for that sync name.',
+            'NOT_FOUND',
+          );
+        }
+        throw toUserFacingError(err);
+      }
+    },
+    [activateProfile, clearSessionState],
+  );
+
+  const removeLocalWorkspaceFromDevice = useCallback(
+    (workspaceId: string) => {
+      const wasActive = activeUidRef.current === workspaceId;
+      const next = removeLocalWorkspace(workspaceId);
+      setLocalWorkspaces(next);
+      void writeRegistryIdb(next, wasActive ? null : getActiveWorkspaceId());
+      if (wasActive) {
+        clearSessionState();
+      }
+    },
+    [clearSessionState],
   );
 
   const switchWorkspace = useCallback(() => {
-    clearSavedWorkspaceName();
+    // Only detach the active selection; keep all saved workspaces in the local registry and in the cloud.
+    setActiveWorkspaceId(null);
+    void writeRegistryIdb(getLocalWorkspaces(), null);
     clearSessionState();
   }, [clearSessionState]);
 
   const updateProfile = useCallback<AuthDataContextValue['updateProfile']>(
     async (input) => {
       const current = userRef.current;
-      if (!current) throw new ApiError(401, 'Enter your name to continue.', 'UNAUTHORIZED');
+      if (!current) throw new ApiError(401, 'Open a workspace to continue.', 'UNAUTHORIZED');
+      const startThemeSeq = themeSeqRef.current;
       const res = await runMutation((uid) => updateUserProfile(uid, current, input));
       setUser(res.user);
       setData((prev) => (prev ? { ...prev, user: res.user, syncVersion: res.syncVersion } : prev));
-      if (input.theme) setTheme(input.theme);
+      recordWorkspaceOpen(res.user, true);
+      if (input.theme && themeSeqRef.current === startThemeSeq) setTheme(input.theme);
     },
-    [runMutation],
+    [recordWorkspaceOpen, runMutation],
   );
 
   const setThemePreference = useCallback(
     async (pref: ThemePreference) => {
+      const seq = ++themeSeqRef.current;
       setTheme(pref);
       if (userRef.current) {
         try {
           await updateProfile({ theme: pref });
         } catch (err) {
-          pushToast('error', err instanceof Error ? err.message : 'Could not save theme preference.');
+          if (themeSeqRef.current === seq) {
+            pushToast('error', err instanceof Error ? err.message : 'Could not save theme preference.');
+          }
         }
       }
     },
     [pushToast, updateProfile],
   );
 
+  const importBackup = useCallback(
+    async (parsed: ParsedBackup): Promise<ImportBackupSummary> => {
+      const current = dataRef.current;
+      if (!current) throw new ApiError(400, 'Workspace data is still loading.', 'NOT_READY');
+      return runMutation((uid) => importWorkspaceBackupDoc(uid, parsed, current));
+    },
+    [runMutation],
+  );
+
+  const resetWorkspace = useCallback(async () => {
+    const current = dataRef.current;
+    if (!current) throw new ApiError(400, 'Workspace data is still loading.', 'NOT_READY');
+    await runMutation((uid) => resetWorkspaceDoc(uid, current));
+  }, [runMutation]);
+
   // --- Accounts ---
   const createAccount = useCallback<AuthDataContextValue['createAccount']>(
-    async (input, key) => {
-      const res = await runMutation((uid) => createAccountDoc(uid, input, key));
-      return res.account;
-    },
+    async (input, key) => (await runMutation((uid) => createAccountDoc(uid, input, key))).account,
     [runMutation],
   );
-
   const updateAccount = useCallback<AuthDataContextValue['updateAccount']>(
-    async (id, input) => {
-      const res = await runMutation((uid) => updateAccountDoc(uid, id, input));
-      return res.account;
-    },
+    async (id, input) => (await runMutation((uid) => updateAccountDoc(uid, id, input))).account,
     [runMutation],
   );
-
   const deleteAccount = useCallback<AuthDataContextValue['deleteAccount']>(
     async (id, archive) => {
       await runMutation((uid) => deleteAccountDoc(uid, id, archive, dataRef.current));
@@ -783,21 +1054,13 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
 
   // --- Categories ---
   const createCategory = useCallback<AuthDataContextValue['createCategory']>(
-    async (input, key) => {
-      const res = await runMutation((uid) => createCategoryDoc(uid, input, key));
-      return res.category;
-    },
+    async (input, key) => (await runMutation((uid) => createCategoryDoc(uid, input, key))).category,
     [runMutation],
   );
-
   const updateCategory = useCallback<AuthDataContextValue['updateCategory']>(
-    async (id, input) => {
-      const res = await runMutation((uid) => updateCategoryDoc(uid, id, input));
-      return res.category;
-    },
+    async (id, input) => (await runMutation((uid) => updateCategoryDoc(uid, id, input))).category,
     [runMutation],
   );
-
   const deleteCategory = useCallback<AuthDataContextValue['deleteCategory']>(
     async (id, opts) => {
       await runMutation((uid) => deleteCategoryDoc(uid, id, opts, dataRef.current));
@@ -807,21 +1070,13 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
 
   // --- Transactions ---
   const createTransaction = useCallback<AuthDataContextValue['createTransaction']>(
-    async (input, key) => {
-      const res = await runMutation((uid) => createTransactionDoc(uid, input, key));
-      return res.transaction;
-    },
+    async (input, key) => (await runMutation((uid) => createTransactionDoc(uid, input, key))).transaction,
     [runMutation],
   );
-
   const updateTransaction = useCallback<AuthDataContextValue['updateTransaction']>(
-    async (id, input) => {
-      const res = await runMutation((uid) => updateTransactionDoc(uid, id, input));
-      return res.transaction;
-    },
+    async (id, input) => (await runMutation((uid) => updateTransactionDoc(uid, id, input))).transaction,
     [runMutation],
   );
-
   const deleteTransaction = useCallback<AuthDataContextValue['deleteTransaction']>(
     async (id) => {
       await runMutation((uid) => deleteTransactionDoc(uid, id));
@@ -831,21 +1086,13 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
 
   // --- Transfers ---
   const createTransfer = useCallback<AuthDataContextValue['createTransfer']>(
-    async (input, key) => {
-      const res = await runMutation((uid) => createTransferDoc(uid, input, dataRef.current, key));
-      return res.transfer;
-    },
+    async (input, key) => (await runMutation((uid) => createTransferDoc(uid, input, dataRef.current, key))).transfer,
     [runMutation],
   );
-
   const updateTransfer = useCallback<AuthDataContextValue['updateTransfer']>(
-    async (id, input) => {
-      const res = await runMutation((uid) => updateTransferDoc(uid, id, input, dataRef.current));
-      return res.transfer;
-    },
+    async (id, input) => (await runMutation((uid) => updateTransferDoc(uid, id, input, dataRef.current))).transfer,
     [runMutation],
   );
-
   const deleteTransfer = useCallback<AuthDataContextValue['deleteTransfer']>(
     async (id) => {
       await runMutation((uid) => deleteTransferDoc(uid, id));
@@ -855,28 +1102,17 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
 
   // --- Upcoming Expenses ---
   const createUpcoming = useCallback<AuthDataContextValue['createUpcoming']>(
-    async (input, key) => {
-      const res = await runMutation((uid) => createUpcomingDoc(uid, input, key));
-      return res.upcomingExpense;
-    },
+    async (input, key) => (await runMutation((uid) => createUpcomingDoc(uid, input, key))).upcomingExpense,
     [runMutation],
   );
-
   const updateUpcoming = useCallback<AuthDataContextValue['updateUpcoming']>(
-    async (id, input) => {
-      const res = await runMutation((uid) => updateUpcomingDoc(uid, id, input));
-      return res.upcomingExpense;
-    },
+    async (id, input) => (await runMutation((uid) => updateUpcomingDoc(uid, id, input))).upcomingExpense,
     [runMutation],
   );
-
   const markUpcomingPaid = useCallback<AuthDataContextValue['markUpcomingPaid']>(
-    async (id, input) => {
-      return runMutation((uid) => markUpcomingPaidDoc(uid, id, input));
-    },
+    async (id, input) => runMutation((uid) => markUpcomingPaidDoc(uid, id, input)),
     [runMutation],
   );
-
   const deleteUpcoming = useCallback<AuthDataContextValue['deleteUpcoming']>(
     async (id) => {
       await runMutation((uid) => deleteUpcomingDoc(uid, id));
@@ -886,21 +1122,13 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
 
   // --- Budgets ---
   const createBudget = useCallback<AuthDataContextValue['createBudget']>(
-    async (input, key) => {
-      const res = await runMutation((uid) => createBudgetDoc(uid, input, dataRef.current, key));
-      return res.budget;
-    },
+    async (input, key) => (await runMutation((uid) => createBudgetDoc(uid, input, dataRef.current, key))).budget,
     [runMutation],
   );
-
   const updateBudget = useCallback<AuthDataContextValue['updateBudget']>(
-    async (id, input) => {
-      const res = await runMutation((uid) => updateBudgetDoc(uid, id, input, dataRef.current));
-      return res.budget;
-    },
+    async (id, input) => (await runMutation((uid) => updateBudgetDoc(uid, id, input, dataRef.current))).budget,
     [runMutation],
   );
-
   const deleteBudget = useCallback<AuthDataContextValue['deleteBudget']>(
     async (id) => {
       await runMutation((uid) => deleteBudgetDoc(uid, id));
@@ -910,44 +1138,27 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
 
   // --- Loans & Repayments ---
   const createLoan = useCallback<AuthDataContextValue['createLoan']>(
-    async (input, key) => {
-      const res = await runMutation((uid) => createLoanDoc(uid, input, key));
-      return res.loan;
-    },
+    async (input, key) => (await runMutation((uid) => createLoanDoc(uid, input, key))).loan,
     [runMutation],
   );
-
   const updateLoan = useCallback<AuthDataContextValue['updateLoan']>(
-    async (id, input) => {
-      const res = await runMutation((uid) => updateLoanDoc(uid, id, input));
-      return res.loan;
-    },
+    async (id, input) => (await runMutation((uid) => updateLoanDoc(uid, id, input))).loan,
     [runMutation],
   );
-
   const deleteLoan = useCallback<AuthDataContextValue['deleteLoan']>(
     async (id) => {
       await runMutation((uid) => deleteLoanDoc(uid, id, dataRef.current));
     },
     [runMutation],
   );
-
   const createRepayment = useCallback<AuthDataContextValue['createRepayment']>(
-    async (loanId, input) => {
-      const res = await runMutation((uid) => createRepaymentDoc(uid, loanId, input, dataRef.current));
-      return res.repayment;
-    },
+    async (loanId, input) => (await runMutation((uid) => createRepaymentDoc(uid, loanId, input, dataRef.current))).repayment,
     [runMutation],
   );
-
   const updateRepayment = useCallback<AuthDataContextValue['updateRepayment']>(
-    async (id, input) => {
-      const res = await runMutation((uid) => updateRepaymentDoc(uid, id, input, dataRef.current));
-      return res.repayment;
-    },
+    async (id, input) => (await runMutation((uid) => updateRepaymentDoc(uid, id, input, dataRef.current))).repayment,
     [runMutation],
   );
-
   const deleteRepayment = useCallback<AuthDataContextValue['deleteRepayment']>(
     async (id) => {
       await runMutation((uid) => deleteRepaymentDoc(uid, id, dataRef.current));
@@ -957,21 +1168,13 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
 
   // --- Deliveries ---
   const createDelivery = useCallback<AuthDataContextValue['createDelivery']>(
-    async (input, key) => {
-      const res = await runMutation((uid) => createDeliveryDoc(uid, input, key));
-      return res.delivery;
-    },
+    async (input, key) => (await runMutation((uid) => createDeliveryDoc(uid, input, key))).delivery,
     [runMutation],
   );
-
   const updateDelivery = useCallback<AuthDataContextValue['updateDelivery']>(
-    async (id, input) => {
-      const res = await runMutation((uid) => updateDeliveryDoc(uid, id, input));
-      return res.delivery;
-    },
+    async (id, input) => (await runMutation((uid) => updateDeliveryDoc(uid, id, input))).delivery,
     [runMutation],
   );
-
   const deleteDelivery = useCallback<AuthDataContextValue['deleteDelivery']>(
     async (id) => {
       await runMutation((uid) => deleteDeliveryDoc(uid, id));
@@ -988,14 +1191,22 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
       syncStatus,
       syncError,
       lastSyncedAt,
+      hasPendingWrites,
       isOnline,
       theme,
+      resolvedTheme,
       resolvedDark,
       setThemePreference,
-      openByName,
+      localWorkspaces,
+      createNewWorkspace,
+      selectLocalWorkspace,
+      restoreWorkspaceByKey,
+      removeLocalWorkspaceFromDevice,
       switchWorkspace,
       updateProfile,
       refreshAll,
+      importBackup,
+      resetWorkspace,
       createAccount,
       updateAccount,
       deleteAccount,
@@ -1032,6 +1243,7 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
       createCategory,
       createDelivery,
       createLoan,
+      createNewWorkspace,
       createRepayment,
       createTransaction,
       createTransfer,
@@ -1046,15 +1258,22 @@ export function AuthDataProvider({ children }: { children: React.ReactNode }) {
       deleteTransaction,
       deleteTransfer,
       deleteUpcoming,
+      hasPendingWrites,
+      importBackup,
       isOnline,
       lastSyncedAt,
       loadingData,
-      openByName,
-      switchWorkspace,
+      localWorkspaces,
       markUpcomingPaid,
       refreshAll,
+      removeLocalWorkspaceFromDevice,
+      resetWorkspace,
       resolvedDark,
+      resolvedTheme,
+      restoreWorkspaceByKey,
+      selectLocalWorkspace,
       setThemePreference,
+      switchWorkspace,
       syncError,
       syncStatus,
       theme,

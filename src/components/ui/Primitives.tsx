@@ -1,6 +1,6 @@
 import React, { useEffect, useId } from 'react';
 import { Loader2, X } from 'lucide-react';
-import type { DateRange, DateRangePreset } from '../../shared/types.ts';
+import type { DateRange, DateRangePreset, ResolvedTheme, ThemePreference } from '../../shared/types.ts';
 
 // --- Button ---
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
@@ -15,19 +15,19 @@ interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary:
-    'bg-[#0F6A4B] text-white hover:bg-[#0B543B] active:bg-[#08422E] dark:bg-[#127854] dark:hover:bg-[#0F6647] dark:text-white',
+    'bg-kk-btn-bg text-kk-btn-ink hover:bg-kk-btn-hover active:scale-[0.985] kk-shadow-sm',
   secondary:
-    'bg-white text-[#161A18] border border-[#DDD8CB] hover:bg-[#FAF9F5] active:bg-[#EFECE4] dark:bg-[#222725] dark:text-[#F2F0EA] dark:border-[#343C38] dark:hover:bg-[#292F2C]',
+    'bg-kk-surface text-kk-ink border border-kk-border hover:bg-kk-surface-hover active:bg-kk-surface-2 active:scale-[0.99]',
   ghost:
-    'bg-transparent text-[#3E4742] hover:bg-[#EFECE4] hover:text-[#161A18] dark:text-[#C2C9C5] dark:hover:bg-[#252B28] dark:hover:text-[#F2F0EA]',
+    'bg-transparent text-kk-ink-2 hover:bg-kk-surface-2 hover:text-kk-ink',
   danger:
-    'bg-[#B91C1C] text-white hover:bg-[#991B1B] active:bg-[#7F1D1D] dark:bg-[#B91C1C] dark:hover:bg-[#991B1B]',
+    'bg-kk-danger text-white hover:opacity-92 active:scale-[0.985]',
 };
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
-  sm: 'h-9 px-3.5 text-xs gap-1.5 rounded-lg',
-  md: 'h-10 px-4 text-sm gap-2 rounded-xl',
-  lg: 'h-11 px-5 text-sm gap-2 rounded-xl',
+  sm: 'h-9 px-3.5 text-xs gap-1.5 rounded-[10px]',
+  md: 'h-10 px-4 text-sm gap-2 rounded-[12px]',
+  lg: 'h-11 px-5 text-sm gap-2 rounded-[12px]',
 };
 
 export function Button({
@@ -45,7 +45,7 @@ export function Button({
     <button
       type={type}
       disabled={disabled || loading}
-      className={`inline-flex items-center justify-center font-medium whitespace-nowrap shrink-0 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F6A4B] focus-visible:ring-offset-2 focus-visible:ring-offset-[#F6F4EE] dark:focus-visible:ring-[#3ECF9B] dark:focus-visible:ring-offset-[#161918] disabled:opacity-50 disabled:cursor-not-allowed ${VARIANT_CLASSES[variant]} ${SIZE_CLASSES[size]} ${fullWidth ? 'w-full' : ''} ${className}`}
+      className={`inline-flex items-center justify-center font-medium whitespace-nowrap shrink-0 transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kk-accent focus-visible:ring-offset-2 focus-visible:ring-offset-kk-bg disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100 ${VARIANT_CLASSES[variant]} ${SIZE_CLASSES[size]} ${fullWidth ? 'w-full' : ''} ${className}`}
       {...props}
     >
       {loading && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
@@ -54,7 +54,7 @@ export function Button({
   );
 }
 
-// --- Surface (Single-elevation container, never nested inside another Surface) ---
+// --- Surface (Single-elevation iOS container, never nested inside another Surface) ---
 interface SurfaceProps extends React.HTMLAttributes<HTMLDivElement> {
   padding?: 'none' | 'sm' | 'md' | 'lg';
 }
@@ -69,7 +69,7 @@ const PAD_CLASSES = {
 export function Surface({ padding = 'md', className = '', children, ...props }: SurfaceProps) {
   return (
     <div
-      className={`rounded-2xl border border-[#E4E0D5] bg-white dark:border-[#2B312E] dark:bg-[#1D211F] ${PAD_CLASSES[padding]} ${className}`}
+      className={`rounded-[20px] border border-kk-border bg-kk-surface kk-shadow-sm ${PAD_CLASSES[padding]} ${className}`}
       {...props}
     >
       {children}
@@ -79,7 +79,7 @@ export function Surface({ padding = 'md', className = '', children, ...props }: 
 
 // --- Form Field Primitives ---
 const INPUT_BASE =
-  'w-full rounded-xl border border-[#DDD8CB] bg-white px-3.5 text-sm text-[#161A18] placeholder:text-[#86908A] transition-colors duration-150 focus:border-[#0F6A4B] focus:outline-none focus:ring-2 focus:ring-[#0F6A4B]/18 disabled:opacity-60 disabled:bg-[#F3F1EB] dark:border-[#323A36] dark:bg-[#171B19] dark:text-[#F2F0EA] dark:placeholder:text-[#6E7772] dark:focus:border-[#3ECF9B] dark:focus:ring-[#3ECF9B]/20 dark:disabled:bg-[#1B1F1D]';
+  'w-full rounded-[12px] border border-kk-border bg-kk-surface px-3.5 text-sm text-kk-ink placeholder:text-kk-muted-2 transition-colors duration-150 focus:border-kk-accent focus:outline-none focus:ring-3 focus:ring-kk-accent/18 disabled:opacity-60 disabled:bg-kk-surface-2';
 
 interface FieldProps {
   label: string;
@@ -96,18 +96,18 @@ export function Field({ label, htmlFor, error, hint, required, children, classNa
     <div className={`space-y-1.5 ${className}`}>
       <label
         htmlFor={htmlFor}
-        className="block text-[13px] font-medium text-[#2E3632] dark:text-[#D5DBD7]"
+        className="block text-[13px] font-medium text-kk-ink-2"
       >
         {label}
-        {required && <span className="ml-0.5 text-[#B91C1C] dark:text-[#F87171]">*</span>}
+        {required && <span className="ml-0.5 text-kk-danger">*</span>}
       </label>
       {children}
       {error ? (
-        <p role="alert" className="text-xs text-[#B91C1C] dark:text-[#F87171]">
+        <p role="alert" className="text-xs text-kk-danger">
           {error}
         </p>
       ) : hint ? (
-        <p className="text-xs text-[#6B7570] dark:text-[#8B948F]">{hint}</p>
+        <p className="text-xs text-kk-muted">{hint}</p>
       ) : null}
     </div>
   );
@@ -129,7 +129,7 @@ export function Textarea({ className = '', rows = 3, ...props }: React.TextareaH
   return <textarea rows={rows} className={`${INPUT_BASE} py-2.5 leading-relaxed ${className}`} {...props} />;
 }
 
-// --- Modal Dialog ---
+// --- Modal Dialog (iOS bottom sheet on mobile, centered sheet on desktop) ---
 interface ModalProps {
   open: boolean;
   onClose: () => void;
@@ -168,7 +168,7 @@ export function Modal({ open, onClose, title, description, size = 'md', footer, 
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-0 sm:items-center sm:p-4"
+      className="animate-kk-fade fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-sm sm:items-center sm:p-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -177,31 +177,35 @@ export function Modal({ open, onClose, title, description, size = 'md', footer, 
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className={`kk-enter flex max-h-[92dvh] w-full flex-col rounded-t-3xl border border-[#E4E0D5] bg-white text-[#161A18] shadow-2xl dark:border-[#2C332F] dark:bg-[#1D211F] dark:text-[#F2F0EA] sm:rounded-2xl ${MODAL_SIZE[size]}`}
+        className={`animate-kk-sheet sm:animate-kk-enter flex max-h-[92dvh] w-full flex-col rounded-t-[28px] border border-kk-border bg-kk-surface text-kk-ink kk-shadow-lg sm:rounded-[24px] ${MODAL_SIZE[size]}`}
       >
-        <div className="flex items-start justify-between gap-4 border-b border-[#ECE8DE] px-5 py-4 dark:border-[#29302C] sm:px-6">
+        <div className="flex justify-center pt-2.5 sm:hidden" aria-hidden="true">
+          <span className="h-1 w-9 rounded-full bg-kk-border-strong" />
+        </div>
+
+        <div className="flex items-start justify-between gap-4 border-b border-kk-divider px-5 py-4 sm:px-6">
           <div className="min-w-0">
-            <h2 id={titleId} className="text-lg font-semibold tracking-tight">
+            <h2 id={titleId} className="font-display text-lg font-medium tracking-[-0.015em] text-kk-ink">
               {title}
             </h2>
             {description && (
-              <p className="mt-0.5 text-sm text-[#5C6660] dark:text-[#9DA6A1]">{description}</p>
+              <p className="mt-0.5 text-sm text-kk-muted">{description}</p>
             )}
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label={`Close ${title}`}
-            className="-mr-1.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[#5C6660] transition-colors hover:bg-[#EFECE4] hover:text-[#161A18] dark:text-[#9DA6A1] dark:hover:bg-[#292F2C] dark:hover:text-[#F2F0EA]"
+            className="-mr-1.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-kk-surface-2 text-kk-muted transition-colors hover:bg-kk-surface-hover hover:text-kk-ink"
           >
-            <X className="h-4.5 w-4.5" aria-hidden="true" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
         <div className="flex-1 overflow-y-auto px-5 py-5 sm:px-6">{children}</div>
 
         {footer && (
-          <div className="safe-bottom flex flex-wrap items-center justify-end gap-2.5 border-t border-[#ECE8DE] px-5 py-3.5 dark:border-[#29302C] sm:px-6">
+          <div className="safe-bottom flex flex-wrap items-center justify-end gap-2.5 border-t border-kk-divider px-5 py-3.5 sm:px-6">
             {footer}
           </div>
         )}
@@ -252,12 +256,12 @@ export function ConfirmDialog({
         </>
       }
     >
-      <p className="text-sm leading-relaxed text-[#454E49] dark:text-[#C0C7C3]">{message}</p>
+      <p className="text-sm leading-relaxed text-kk-ink-2">{message}</p>
     </Modal>
   );
 }
 
-// --- Segmented Control (Interactive filter tabs) ---
+// --- Segmented Control (iOS interactive filter tabs) ---
 interface SegmentedOption<T extends string> {
   value: T;
   label: string;
@@ -284,7 +288,7 @@ export function SegmentedControl<T extends string>({
     <div
       role="group"
       aria-label={ariaLabel}
-      className={`inline-flex items-center gap-0.5 rounded-xl bg-[#ECE8DF] p-1 dark:bg-[#252B28] ${className}`}
+      className={`inline-flex items-center gap-0.5 rounded-[12px] bg-kk-control p-1 ${className}`}
     >
       {options.map((opt) => {
         const active = opt.value === value;
@@ -294,12 +298,12 @@ export function SegmentedControl<T extends string>({
             type="button"
             aria-pressed={active}
             onClick={() => onChange(opt.value)}
-            className={`whitespace-nowrap shrink-0 rounded-lg font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F6A4B] dark:focus-visible:ring-[#3ECF9B] ${
+            className={`whitespace-nowrap shrink-0 rounded-[8px] font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kk-accent ${
               size === 'sm' ? 'px-3 py-1.5 text-xs' : 'px-3.5 py-2 text-sm'
             } ${
               active
-                ? 'bg-white text-[#161A18] shadow-xs dark:bg-[#171B19] dark:text-[#F2F0EA]'
-                : 'text-[#525B56] hover:text-[#161A18] dark:text-[#9DA6A1] dark:hover:text-[#F2F0EA]'
+                ? 'bg-kk-control-active text-kk-ink kk-shadow-sm'
+                : 'text-kk-muted hover:text-kk-ink'
             }`}
           >
             {opt.label}
@@ -310,15 +314,41 @@ export function SegmentedControl<T extends string>({
   );
 }
 
+// --- Compact 3-Theme Switcher (Light · Dark · Blue) ---
+export function ThemePickerCompact({
+  resolvedTheme,
+  onChange,
+  className = '',
+}: {
+  resolvedTheme: ResolvedTheme;
+  onChange: (next: ThemePreference) => void;
+  className?: string;
+}) {
+  return (
+    <SegmentedControl<ResolvedTheme>
+      ariaLabel="Color theme"
+      size="sm"
+      value={resolvedTheme}
+      onChange={(next) => onChange(next)}
+      className={className}
+      options={[
+        { value: 'light', label: 'Light' },
+        { value: 'dark', label: 'Dark' },
+        { value: 'blue-dark', label: 'Blue' },
+      ]}
+    />
+  );
+}
+
 // --- Zero-Pill Status Text ---
 export type StatusTone = 'neutral' | 'positive' | 'warning' | 'danger' | 'info';
 
 const TONE_CLASSES: Record<StatusTone, string> = {
-  neutral: 'text-[#5C6660] dark:text-[#9DA6A1]',
-  positive: 'text-[#0F6A4B] dark:text-[#3ECF9B]',
-  warning: 'text-[#A15007] dark:text-[#FBBF24]',
-  danger: 'text-[#B91C1C] dark:text-[#F87171]',
-  info: 'text-[#255A6B] dark:text-[#7EC4D4]',
+  neutral: 'text-kk-muted',
+  positive: 'text-kk-positive',
+  warning: 'text-kk-warning',
+  danger: 'text-kk-danger',
+  info: 'text-kk-info',
 };
 
 export function StatusText({
@@ -349,8 +379,8 @@ interface EmptyStateProps {
 export function EmptyState({ title, description, actionLabel, onAction, secondaryAction }: EmptyStateProps) {
   return (
     <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
-      <h3 className="text-base font-semibold text-[#161A18] dark:text-[#F2F0EA]">{title}</h3>
-      <p className="mt-1.5 max-w-sm text-sm leading-relaxed text-[#5C6660] dark:text-[#9DA6A1]">
+      <h3 className="font-display text-base font-medium text-kk-ink">{title}</h3>
+      <p className="mt-1.5 max-w-sm text-sm leading-relaxed text-kk-muted">
         {description}
       </p>
       {(actionLabel || secondaryAction) && (
@@ -401,19 +431,19 @@ export function DateRangeBar({
             aria-label="Start date"
             value={customStart}
             onChange={(e) => onCustomChange(e.target.value, customEnd)}
-            className="h-9 rounded-lg border border-[#DDD8CB] bg-white px-2.5 text-xs text-[#161A18] focus:border-[#0F6A4B] focus:outline-none dark:border-[#323A36] dark:bg-[#171B19] dark:text-[#F2F0EA]"
+            className="h-9 rounded-[10px] border border-kk-border bg-kk-surface px-2.5 text-xs text-kk-ink focus:border-kk-accent focus:outline-none"
           />
-          <span className="text-xs text-[#6B7570]" aria-hidden="true">to</span>
+          <span className="text-xs text-kk-muted" aria-hidden="true">to</span>
           <input
             type="date"
             aria-label="End date"
             value={customEnd}
             onChange={(e) => onCustomChange(customStart, e.target.value)}
-            className="h-9 rounded-lg border border-[#DDD8CB] bg-white px-2.5 text-xs text-[#161A18] focus:border-[#0F6A4B] focus:outline-none dark:border-[#323A36] dark:bg-[#171B19] dark:text-[#F2F0EA]"
+            className="h-9 rounded-[10px] border border-kk-border bg-kk-surface px-2.5 text-xs text-kk-ink focus:border-kk-accent focus:outline-none"
           />
         </div>
       ) : (
-        <span className="text-xs font-medium text-[#5C6660] dark:text-[#9DA6A1]">{range.label}</span>
+        <span className="text-xs font-medium text-kk-muted">{range.label}</span>
       )}
     </div>
   );
@@ -425,14 +455,14 @@ export function FormError({ message, onRetry }: { message: string | null; onRetr
   return (
     <div
       role="alert"
-      className="flex items-start justify-between gap-3 rounded-xl border border-[#F2C6C6] bg-[#FDF4F4] px-3.5 py-2.5 text-xs leading-relaxed text-[#991B1B] dark:border-[#5C2626] dark:bg-[#2A1717] dark:text-[#FCA5A5]"
+      className="flex items-start justify-between gap-3 rounded-[12px] border border-kk-danger/25 bg-kk-danger-soft px-3.5 py-2.5 text-xs leading-relaxed text-kk-danger"
     >
       <span>{message}</span>
       {onRetry && (
         <button
           type="button"
           onClick={onRetry}
-          className="shrink-0 font-semibold underline underline-offset-2"
+          className="shrink-0 font-medium underline underline-offset-2"
         >
           Retry
         </button>
@@ -441,7 +471,7 @@ export function FormError({ message, onRetry }: { message: string | null; onRetr
   );
 }
 
-// --- Page Header ---
+// --- Page Header (Apple Large Title restraint) ---
 export function PageHeader({
   title,
   subtitle,
@@ -454,11 +484,11 @@ export function PageHeader({
   return (
     <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
       <div className="min-w-0">
-        <h1 className="text-2xl font-semibold tracking-tight text-[#161A18] dark:text-[#F2F0EA] sm:text-[28px]">
+        <h1 className="font-display text-[26px] font-medium leading-[1.12] tracking-[-0.028em] text-kk-ink sm:text-[31px]">
           {title}
         </h1>
         {subtitle && (
-          <p className="mt-1 text-sm text-[#5C6660] dark:text-[#9DA6A1]">{subtitle}</p>
+          <p className="mt-1 text-sm text-kk-muted">{subtitle}</p>
         )}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2 shrink-0">{actions}</div>}
@@ -467,5 +497,5 @@ export function PageHeader({
 }
 
 export function SkeletonBlock({ className = '' }: { className?: string }) {
-  return <div className={`animate-pulse rounded-xl bg-[#EAE6DC] dark:bg-[#252B28] ${className}`} />;
+  return <div className={`animate-pulse rounded-[16px] bg-kk-surface-2 ${className}`} />;
 }
